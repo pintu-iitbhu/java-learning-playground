@@ -6,6 +6,7 @@
       <list>
         <option value="$PROJECT_DIR$/MultiThreading/pom.xml" />
         <option value="$PROJECT_DIR$/Oops/pom.xml" />
+        <option value="$PROJECT_DIR$/java-interview-codes/pom.xml" />
       </list>
     </option>
     <option name="ignoredFiles">
