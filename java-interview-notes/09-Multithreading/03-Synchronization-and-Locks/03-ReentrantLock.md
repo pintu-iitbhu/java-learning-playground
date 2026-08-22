@@ -1,163 +1,109 @@
-# ReadWriteLock and ReentrantReadWriteLock
+# ReentrantLock
 
-> `ReadWriteLock` is a locking abstraction that separates access into **read operations** and **write operations**. Multiple threads can hold the read lock concurrently when no writer holds the lock, while the write lock provides exclusive access. `ReentrantReadWriteLock` is Java's standard implementation and is useful when a shared resource is read frequently but modified relatively infrequently.
+## 1. Overview
 
----
+`ReentrantLock` is an explicit locking mechanism provided by the Java Concurrency API.
 
-# 1. Why Do We Need Read/Write Locks?
-
-Consider a shared in-memory configuration:
+It provides functionality similar to:
 
 ```java
-class Configuration {
+synchronized
+```
 
-    private Map<String, String> values;
+but with additional capabilities such as:
+
+* Explicit lock acquisition and release
+* `tryLock()`
+* Timed lock acquisition
+* Interruptible lock acquisition
+* Optional fairness
+* Multiple `Condition` objects
+* Lock state inspection
+
+Basic usage:
+
+```java
+Lock lock = new ReentrantLock();
+
+lock.lock();
+
+try {
+    // critical section
+} finally {
+    lock.unlock();
 }
 ```
 
-Suppose:
+The central idea is:
 
 ```text
-95% → reads
-5%  → writes
+ReentrantLock
+     │
+     ├── Mutual exclusion
+     ├── Reentrancy
+     ├── Explicit lock management
+     ├── Fairness option
+     ├── tryLock()
+     ├── Interruptible acquisition
+     └── Condition support
 ```
 
-With a normal exclusive lock:
+---
+
+## 2. Why Do We Need `ReentrantLock`?
+
+Java's `synchronized` already provides mutual exclusion:
 
 ```java
 synchronized (lock) {
-    read();
+    // critical section
 }
 ```
 
-only one thread can read at a time.
+So why would we need `ReentrantLock`?
 
-```text
-Thread 1 ──┐
-Thread 2 ──┤
-Thread 3 ──┼──→ exclusive lock
-Thread 4 ──┘
-```
+Because some concurrency problems require more control over lock acquisition.
 
-Even though the threads are only reading and cannot corrupt the data, they unnecessarily block one another.
-
-A read/write lock allows:
-
-```text
-Reader 1 ──┐
-Reader 2 ──┤
-Reader 3 ──┼──→ READ LOCK
-Reader 4 ──┘
-```
-
-to execute concurrently.
-
-But a writer gets exclusive access:
-
-```text
-Writer
-   ↓
-WRITE LOCK
-   ↓
-No readers
-No other writers
-```
-
----
-
-# 2. Core Idea
-
-The fundamental rule is:
-
-```text
-                    ReadWriteLock
-                         │
-              ┌──────────┴──────────┐
-              ↓                     ↓
-          Read Lock             Write Lock
-              │                     │
-              ↓                     ↓
-     Multiple readers          Exclusive
-       simultaneously             access
-```
-
-Compatibility:
-
-| Current lock | Another Read | Another Write |
-| ------------ | -----------: | ------------: |
-| Read         |    ✅ Allowed |     ❌ Blocked |
-| Write        |    ❌ Blocked |     ❌ Blocked |
-
-Therefore:
-
-```text
-Read + Read     → allowed
-Read + Write    → blocked
-Write + Read    → blocked
-Write + Write   → blocked
-```
-
----
-
-# 3. `ReadWriteLock` Interface
-
-Java provides:
+For example:
 
 ```java
-java.util.concurrent.locks.ReadWriteLock
-```
-
-The interface exposes two locks:
-
-```java
-ReadWriteLock readWriteLock = ...;
-
-Lock readLock = readWriteLock.readLock();
-Lock writeLock = readWriteLock.writeLock();
-```
-
-The interface itself does not implement the locking behavior.
-
-The standard implementation is:
-
-```java
-ReentrantReadWriteLock
-```
-
----
-
-# 4. Basic Example
-
-```java
-import java.util.concurrent.locks.ReadWriteLock;
-import java.util.concurrent.locks.ReentrantReadWriteLock;
-
-class SharedData {
-
-    private final ReadWriteLock lock =
-            new ReentrantReadWriteLock();
-
-    private String value;
-
-    public String read() {
-
-        lock.readLock().lock();
-
-        try {
-            return value;
-        } finally {
-            lock.readLock().unlock();
-        }
+if (lock.tryLock()) {
+    try {
+        // execute only if lock is available
+    } finally {
+        lock.unlock();
     }
+}
+```
 
-    public void write(String value) {
+With `synchronized`, you cannot directly express:
 
-        lock.writeLock().lock();
+> "Try to acquire this lock, but don't wait indefinitely if it is unavailable."
+
+`ReentrantLock` provides that capability.
+
+---
+
+## 3. Basic Usage
+
+```java
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
+
+class Counter {
+
+    private int count;
+
+    private final Lock lock = new ReentrantLock();
+
+    public void increment() {
+
+        lock.lock();
 
         try {
-            this.value = value;
+            count++;
         } finally {
-            lock.writeLock().unlock();
+            lock.unlock();
         }
     }
 }
@@ -165,1991 +111,1687 @@ class SharedData {
 
 The important pattern is:
 
-```text
-Read operation
-    ↓
-readLock()
-    ↓
-read
-    ↓
-unlock
+```java
+lock.lock();
 
-
-Write operation
-    ↓
-writeLock()
-    ↓
-write
-    ↓
-unlock
+try {
+    // protected code
+} finally {
+    lock.unlock();
+}
 ```
+
+### Why `finally`?
+
+Because the lock must be released even when the protected code throws an exception.
+
+Without `finally`:
+
+```java
+lock.lock();
+
+doSomething();
+
+lock.unlock();
+```
+
+If `doSomething()` throws an exception:
+
+```text
+lock()
+  ↓
+doSomething()
+  ↓
+Exception
+  ↓
+unlock() never executes
+  ↓
+Lock remains held
+```
+
+This can cause other threads to wait indefinitely.
 
 ---
 
-# 5. Why Is It Called `ReentrantReadWriteLock`?
+## 4. What Does "Reentrant" Mean?
 
-Java provides:
+A lock is **reentrant** when a thread that already owns the lock can acquire it again.
+
+Example:
 
 ```java
-ReentrantReadWriteLock
+class Example {
+
+    private final ReentrantLock lock = new ReentrantLock();
+
+    void methodA() {
+
+        lock.lock();
+
+        try {
+            methodB();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    void methodB() {
+
+        lock.lock();
+
+        try {
+            // work
+        } finally {
+            lock.unlock();
+        }
+    }
+}
 ```
 
-because both its read and write locks have reentrant behavior.
+Execution:
 
-A thread holding the write lock can acquire it again.
+```text
+Thread A
+   │
+   ├── methodA()
+   │
+   ├── lock.lock()
+   │      hold count = 1
+   │
+   ├── methodB()
+   │
+   ├── lock.lock()
+   │      hold count = 2
+   │
+   ├── unlock()
+   │      hold count = 1
+   │
+   └── unlock()
+          hold count = 0
+```
 
-A thread holding the read lock can also acquire the read lock again.
+The lock is released only after the thread has released all of its acquisitions.
+
+---
+
+## 5. Lock Ownership
+
+`ReentrantLock` has an owner.
 
 Conceptually:
 
 ```text
-Thread A
-   ↓
-writeLock.lock()
-   ↓
-writeLock.lock()
-   ↓
-allowed
+ReentrantLock
+      │
+      ├── Owner → Thread A
+      │
+      └── Hold Count → 2
 ```
 
-and:
-
-```text
-Thread A
-   ↓
-readLock.lock()
-   ↓
-readLock.lock()
-   ↓
-allowed
-```
-
-The exact interaction between read and write reentrancy has important subtleties, discussed below.
-
----
-
-# 6. Creating `ReentrantReadWriteLock`
-
-Basic:
+If Thread A owns the lock:
 
 ```java
-ReentrantReadWriteLock lock =
-        new ReentrantReadWriteLock();
+lock.lock();
 ```
 
-Fair:
+Thread B attempting:
 
 ```java
-ReentrantReadWriteLock lock =
-        new ReentrantReadWriteLock(true);
-```
-
-Non-fair:
-
-```java
-ReentrantReadWriteLock lock =
-        new ReentrantReadWriteLock(false);
-```
-
-The default is:
-
-```java
-new ReentrantReadWriteLock();
-```
-
-which is non-fair.
-
----
-
-# 7. Obtaining the Read Lock
-
-```java
-Lock readLock = lock.readLock();
-```
-
-Then:
-
-```java
-readLock.lock();
-
-try {
-    readData();
-} finally {
-    readLock.unlock();
-}
-```
-
-Multiple threads can hold the read lock concurrently, provided no incompatible write lock is held.
-
----
-
-# 8. Obtaining the Write Lock
-
-```java
-Lock writeLock = lock.writeLock();
-```
-
-Then:
-
-```java
-writeLock.lock();
-
-try {
-    updateData();
-} finally {
-    writeLock.unlock();
-}
-```
-
-Only one writer can hold the write lock at a time.
-
-Furthermore, while the writer holds the lock, new readers cannot acquire the read lock.
-
----
-
-# 9. Lock Compatibility Matrix
-
-The most important table to memorize:
-
-| Holder     | Reader attempts | Writer attempts |
-| ---------- | --------------: | --------------: |
-| No lock    |               ✅ |               ✅ |
-| Read lock  |               ✅ |               ❌ |
-| Write lock |               ❌ |               ❌ |
-
-This gives:
-
-```text
-Readers + Readers
-      ↓
-CONCURRENT
-
-Readers + Writer
-      ↓
-MUTUALLY EXCLUSIVE
-
-Writers + Writers
-      ↓
-MUTUALLY EXCLUSIVE
-```
-
----
-
-# 10. Multiple Readers
-
-Suppose:
-
-```java
-readLock.lock();
-```
-
-is held by Thread A.
-
-Thread B can also execute:
-
-```java
-readLock.lock();
-```
-
-Thread C can also execute:
-
-```java
-readLock.lock();
-```
-
-Conceptually:
-
-```text
-              Read Lock
-                  │
-       ┌──────────┼──────────┐
-       ↓          ↓          ↓
-   Thread A    Thread B    Thread C
-      READ        READ        READ
-```
-
-All three can execute concurrently.
-
-This is the primary advantage over an exclusive lock.
-
----
-
-# 11. Writer Exclusion
-
-Suppose:
-
-```text
-Thread A → Read Lock
-Thread B → Read Lock
-Thread C → Read Lock
-```
-
-Then:
-
-```text
-Thread D → Write Lock
+lock.lock();
 ```
 
 must wait.
 
 ```text
-Readers
-   ├── A
-   ├── B
-   └── C
-        ↓
-     Write D
-        ↓
-      BLOCKED
-```
+Thread A
+   │
+   ▼
+owns lock
+   │
+   ▼
+critical section
 
-The writer can acquire the lock only after the incompatible readers release it.
+
+Thread B
+   │
+   ▼
+lock.lock()
+   │
+   ▼
+waits
+```
 
 ---
 
-# 12. Writer Exclusivity
+## 6. `lock()` vs `unlock()`
 
-If Thread A owns the write lock:
+### Acquire
+
+```java
+lock.lock();
+```
+
+The current thread attempts to acquire the lock.
+
+If another thread owns it, the current thread may block until the lock becomes available.
+
+### Release
+
+```java
+lock.unlock();
+```
+
+The current thread releases one hold on the lock.
+
+Important:
+
+> A thread should only unlock a `ReentrantLock` that it currently owns.
+
+Otherwise:
+
+```text
+IllegalMonitorStateException
+```
+
+can occur.
+
+---
+
+## 7. `tryLock()`
+
+One of the most useful features of `ReentrantLock` is:
+
+```java
+tryLock()
+```
+
+It attempts to acquire the lock without waiting indefinitely.
+
+Example:
+
+```java
+if (lock.tryLock()) {
+
+    try {
+        // lock acquired
+    } finally {
+        lock.unlock();
+    }
+
+} else {
+    // lock unavailable
+}
+```
+
+Conceptually:
+
+```text
+tryLock()
+    │
+    ├── available → acquire
+    │
+    └── unavailable → return false
+```
+
+This can be useful when an application should perform an alternative action instead of blocking.
+
+---
+
+## 8. Timed `tryLock()`
+
+You can also specify a maximum waiting time:
+
+```java
+if (lock.tryLock(100, TimeUnit.MILLISECONDS)) {
+
+    try {
+        // work
+    } finally {
+        lock.unlock();
+    }
+}
+```
+
+This means:
+
+> Try to acquire the lock and wait for at most 100 milliseconds.
+
+If the lock cannot be acquired:
+
+```java
+false
+```
+
+is returned.
+
+The method can also throw:
+
+```java
+InterruptedException
+```
+
+so callers must handle interruption appropriately.
+
+---
+
+## 9. `lockInterruptibly()`
+
+Another important feature is:
+
+```java
+lock.lockInterruptibly();
+```
+
+Normal:
+
+```java
+lock.lock();
+```
+
+does not allow the waiting acquisition to be interrupted in the same way.
+
+With:
+
+```java
+lock.lockInterruptibly();
+```
+
+a thread waiting to acquire the lock can respond to interruption.
+
+Example:
+
+```java
+try {
+    lock.lockInterruptibly();
+
+    try {
+        // critical section
+    } finally {
+        lock.unlock();
+    }
+
+} catch (InterruptedException e) {
+    Thread.currentThread().interrupt();
+}
+```
+
+This is useful when waiting for a lock should be cancellable.
+
+---
+
+## 10. Lock Acquisition Comparison
+
+| Method                | Blocks | Timeout | Responds to Interrupt |
+| --------------------- | -----: | ------: | --------------------: |
+| `lock()`              |    Yes |      No |                    No |
+| `tryLock()`           |     No |      No |                    No |
+| `tryLock(timeout)`    |    Yes |     Yes |                   Yes |
+| `lockInterruptibly()` |    Yes |      No |                   Yes |
+
+Mental model:
+
+```text
+lock()
+    ↓
+wait until acquired
+
+tryLock()
+    ↓
+try once
+
+tryLock(timeout)
+    ↓
+wait up to timeout
+
+lockInterruptibly()
+    ↓
+wait but allow interruption
+```
+
+---
+
+## 11. Fairness
+
+`ReentrantLock` can be created in either fair or non-fair mode.
+
+Default:
+
+```java
+ReentrantLock lock = new ReentrantLock();
+```
+
+This creates a non-fair lock.
+
+Fair:
+
+```java
+ReentrantLock lock = new ReentrantLock(true);
+```
+
+The constructor:
+
+```java
+ReentrantLock(boolean fair)
+```
+
+controls the fairness policy.
+
+---
+
+## 12. Fair vs Non-Fair Lock
+
+### Non-Fair
+
+```java
+ReentrantLock lock = new ReentrantLock(false);
+```
+
+A thread requesting the lock may acquire it even if another thread has already been waiting.
+
+This can provide better throughput.
+
+Conceptually:
+
+```text
+Waiting:
+A → B → C
+
+New thread D arrives
+
+D may acquire lock before A
+```
+
+### Fair
+
+```java
+ReentrantLock lock = new ReentrantLock(true);
+```
+
+The lock attempts to honor the order in which threads have been waiting.
+
+Conceptually:
+
+```text
+Waiting:
+A → B → C
+
+Next acquisition:
+A
+```
+
+Fairness can reduce starvation but may reduce throughput.
+
+---
+
+## 13. Fairness Trade-Off
+
+```text
+Non-Fair
+    ↓
+Less scheduling overhead
+    ↓
+Potentially higher throughput
+    ↓
+Possible starvation
+
+
+Fair
+    ↓
+More predictable ordering
+    ↓
+Lower starvation risk
+    ↓
+Potentially lower throughput
+```
+
+Fairness should be selected based on application requirements rather than assumed to be better.
+
+---
+
+## 14. `ReentrantLock` vs `synchronized`
+
+This is one of the most common Java interview questions.
+
+| Feature                   | `synchronized`       | `ReentrantLock` |
+| ------------------------- | -------------------- | --------------- |
+| Mutual exclusion          | Yes                  | Yes             |
+| Reentrant                 | Yes                  | Yes             |
+| Explicit acquire/release  | No                   | Yes             |
+| `tryLock()`               | No                   | Yes             |
+| Timed acquisition         | No                   | Yes             |
+| Interruptible acquisition | No direct equivalent | Yes             |
+| Fairness option           | No                   | Yes             |
+| `Condition`               | `wait/notify`        | `Condition`     |
+| Automatic release         | Yes                  | No              |
+| Lock API                  | No                   | Yes             |
+| Simplicity                | Higher               | Lower           |
+| Risk of forgotten unlock  | Low                  | Higher          |
+
+### Simple rule
+
+Use:
+
+```java
+synchronized
+```
+
+when you need straightforward mutual exclusion.
+
+Use:
+
+```java
+ReentrantLock
+```
+
+when you need advanced lock-management features.
+
+---
+
+## 15. Why `ReentrantLock` Requires `finally`
+
+With `synchronized`:
+
+```java
+synchronized (lock) {
+    process();
+}
+```
+
+the JVM automatically releases the monitor when the synchronized block exits.
+
+With `ReentrantLock`:
+
+```java
+lock.lock();
+
+try {
+    process();
+} finally {
+    lock.unlock();
+}
+```
+
+the programmer is responsible for releasing the lock.
+
+This is one of the most important differences.
+
+---
+
+## 16. Conditions
+
+`ReentrantLock` integrates with:
+
+```java
+Condition
+```
+
+Example:
+
+```java
+ReentrantLock lock = new ReentrantLock();
+
+Condition condition = lock.newCondition();
+```
+
+A condition provides:
+
+```java
+await()
+signal()
+signalAll()
+```
+
+Example:
+
+```java
+lock.lock();
+
+try {
+
+    while (!ready) {
+        condition.await();
+    }
+
+    process();
+
+} finally {
+    lock.unlock();
+}
+```
+
+Another thread can signal:
+
+```java
+lock.lock();
+
+try {
+    ready = true;
+    condition.signalAll();
+
+} finally {
+    lock.unlock();
+}
+```
+
+This is conceptually similar to:
+
+```java
+wait()
+notify()
+notifyAll()
+```
+
+but provides more flexible condition management.
+
+---
+
+## 17. Multiple Conditions
+
+One advantage of `ReentrantLock` is that a single lock can have multiple conditions.
+
+Example:
+
+```java
+ReentrantLock lock = new ReentrantLock();
+
+Condition notEmpty = lock.newCondition();
+Condition notFull = lock.newCondition();
+```
+
+This is useful in bounded-buffer implementations.
+
+Conceptually:
+
+```text
+                ReentrantLock
+                     │
+          ┌──────────┴──────────┐
+          ↓                     ↓
+      notEmpty               notFull
+          │                     │
+       readers                writers
+```
+
+With intrinsic monitors, there is only one wait set per monitor.
+
+---
+
+## 18. Producer-Consumer Example
+
+```java
+class Buffer {
+
+    private final Queue<Integer> queue =
+            new ArrayDeque<>();
+
+    private final int capacity = 10;
+
+    private final ReentrantLock lock =
+            new ReentrantLock();
+
+    private final Condition notEmpty =
+            lock.newCondition();
+
+    private final Condition notFull =
+            lock.newCondition();
+
+    public void put(int value) throws InterruptedException {
+
+        lock.lock();
+
+        try {
+
+            while (queue.size() == capacity) {
+                notFull.await();
+            }
+
+            queue.add(value);
+
+            notEmpty.signal();
+
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public int take() throws InterruptedException {
+
+        lock.lock();
+
+        try {
+
+            while (queue.isEmpty()) {
+                notEmpty.await();
+            }
+
+            int value = queue.remove();
+
+            notFull.signal();
+
+            return value;
+
+        } finally {
+            lock.unlock();
+        }
+    }
+}
+```
+
+The important design is:
+
+```text
+Producer
+    │
+    ▼
+notFull
+    │
+    ▼
+add item
+    │
+    ▼
+signal notEmpty
+
+
+Consumer
+    │
+    ▼
+notEmpty
+    │
+    ▼
+remove item
+    │
+    ▼
+signal notFull
+```
+
+---
+
+## 19. `Condition` vs `wait/notify`
+
+| Feature             | `wait/notify`  | `Condition`       |
+| ------------------- | -------------- | ----------------- |
+| Associated with     | Object monitor | Lock              |
+| Wait method         | `wait()`       | `await()`         |
+| Signal              | `notify()`     | `signal()`        |
+| Signal all          | `notifyAll()`  | `signalAll()`     |
+| Multiple conditions | No             | Yes               |
+| Requires lock       | Monitor        | Associated `Lock` |
+| API flexibility     | Lower          | Higher            |
+
+The conceptual relationship is:
+
+```text
+synchronized
+    +
+wait/notify
+```
+
+versus:
+
+```text
+ReentrantLock
+    +
+Condition
+```
+
+---
+
+## 20. Lock Scope
+
+Keep the critical section as small as practical.
+
+Bad:
+
+```java
+lock.lock();
+
+try {
+    validate();
+
+    databaseCall();
+
+    networkCall();
+
+    updateSharedState();
+
+} finally {
+    lock.unlock();
+}
+```
+
+Better:
+
+```java
+validate();
+
+databaseCall();
+
+networkCall();
+
+lock.lock();
+
+try {
+    updateSharedState();
+} finally {
+    lock.unlock();
+}
+```
+
+Only the shared-state update needs protection.
+
+### Important
+
+Do not blindly minimize lock scope if doing so breaks correctness.
+
+Correctness comes first.
+
+---
+
+## 21. Deadlock with `ReentrantLock`
+
+`ReentrantLock` does not automatically prevent deadlocks.
+
+Example:
+
+```java
+Thread A:
+
+lockA.lock();
+
+try {
+    lockB.lock();
+
+    try {
+        // work
+    } finally {
+        lockB.unlock();
+    }
+
+} finally {
+    lockA.unlock();
+}
+```
+
+Thread B:
+
+```java
+lockB.lock();
+
+try {
+    lockA.lock();
+
+    try {
+        // work
+    } finally {
+        lockA.unlock();
+    }
+
+} finally {
+    lockB.unlock();
+}
+```
+
+Potential result:
 
 ```text
 Thread A
-   ↓
-WRITE LOCK
+    │
+    ├── owns Lock A
+    └── waits for Lock B
+
+Thread B
+    │
+    ├── owns Lock B
+    └── waits for Lock A
 ```
 
-then:
-
-```text
-Thread B → read → blocked
-Thread C → read → blocked
-Thread D → write → blocked
-```
-
-The write lock is fully exclusive.
+Deadlock.
 
 ---
 
-# 13. Why This Can Improve Performance
+## 22. Using `tryLock()` to Avoid Some Deadlocks
 
-Suppose:
-
-```text
-100 concurrent operations
-```
-
-and:
-
-```text
-95 are reads
-5 are writes
-```
-
-With an exclusive lock:
-
-```text
-R → R → R → R → R → W → R → ...
-```
-
-Only one operation runs at a time.
-
-With a read/write lock:
-
-```text
-R R R R R
- \ | | | /
-  concurrent
-
-        W
-        ↓
-exclusive
-```
-
-Reads can execute concurrently.
-
-This can improve throughput when:
-
-* reads significantly outnumber writes
-* reads are reasonably long
-* contention is significant
-* the protected data structure supports safe concurrent reads
-
----
-
-# 14. When ReadWriteLock Is a Good Fit
-
-Typical examples:
-
-### Configuration
-
-```text
-Many requests read configuration
-Occasional configuration reload
-```
-
-### In-memory cache
-
-```text
-Many cache reads
-Occasional updates
-```
-
-### Metadata
-
-```text
-Many readers
-Rare administrative updates
-```
-
-### Routing tables
-
-```text
-Many lookups
-Occasional route changes
-```
-
-### Reference data
-
-```text
-High read frequency
-Low write frequency
-```
-
----
-
-# 15. When ReadWriteLock May Not Help
-
-A read/write lock is not automatically faster.
-
-It may perform poorly when:
-
-```text
-Writes are frequent
-```
-
-or:
-
-```text
-Critical sections are extremely short
-```
-
-or:
-
-```text
-There is little contention
-```
-
-or:
-
-```text
-The overhead of managing readers exceeds the benefit
-```
-
-or:
-
-```text
-The workload is mostly writes
-```
-
-In those cases, a normal `ReentrantLock` may be simpler and potentially faster.
-
----
-
-# 16. `ReentrantReadWriteLock` and Reentrancy
-
-Consider:
-
-```java
-ReentrantReadWriteLock lock =
-        new ReentrantReadWriteLock();
-
-Lock readLock = lock.readLock();
-
-readLock.lock();
-
-try {
-    readLock.lock();
-
-    try {
-        // nested read lock
-    } finally {
-        readLock.unlock();
-    }
-
-} finally {
-    readLock.unlock();
-}
-```
-
-This is allowed.
+One strategy is to acquire multiple locks using `tryLock()`.
 
 Conceptually:
 
-```text
-Read hold count:
-
-lock()   → 1
-lock()   → 2
-unlock() → 1
-unlock() → 0
-```
-
-The read lock is fully released when the corresponding holds are released.
-
----
-
-# 17. Write Lock Reentrancy
-
-The write lock is also reentrant:
-
 ```java
-writeLock.lock();
-
-try {
-
-    writeLock.lock();
+if (lockA.tryLock()) {
 
     try {
-        // nested write operation
-    } finally {
-        writeLock.unlock();
-    }
 
-} finally {
-    writeLock.unlock();
-}
-```
+        if (lockB.tryLock()) {
 
-Conceptually:
+            try {
+                // work
+            } finally {
+                lockB.unlock();
+            }
 
-```text
-Write hold count:
-
-lock()   → 1
-lock()   → 2
-unlock() → 1
-unlock() → 0
-```
-
----
-
-# 18. Write Lock → Read Lock Downgrading
-
-One important capability is **lock downgrading**.
-
-A thread holding the write lock can acquire the read lock before releasing the write lock.
-
-Example:
-
-```java
-writeLock.lock();
-
-try {
-
-    updateData();
-
-    readLock.lock();
-
-    try {
-        return readData();
-    } finally {
-        readLock.unlock();
-    }
-
-} finally {
-    writeLock.unlock();
-}
-```
-
-Conceptually:
-
-```text
-WRITE
-  ↓
-acquire READ
-  ↓
-release WRITE
-  ↓
-continue with READ
-```
-
-This is called **downgrading**.
-
----
-
-# 19. Why Downgrade?
-
-Suppose:
-
-```text
-Thread updates shared state
-        ↓
-Needs to inspect the updated state
-        ↓
-Would like to continue under read protection
-```
-
-Instead of:
-
-```text
-release write
-acquire read
-```
-
-you can acquire the read lock first:
-
-```text
-write
-  ↓
-read
-  ↓
-release write
-  ↓
-read
-```
-
-This prevents another writer from changing the state between the write unlock and read acquisition.
-
----
-
-# 20. Safe Downgrading Pattern
-
-A common pattern is:
-
-```java
-writeLock.lock();
-
-try {
-
-    update();
-
-    readLock.lock();
-
-} finally {
-
-    writeLock.unlock();
-}
-
-try {
-    read();
-} finally {
-    readLock.unlock();
-}
-```
-
-However, be careful with exception handling and ensure the read lock is released correctly.
-
-A cleaner structure is often:
-
-```java
-writeLock.lock();
-
-try {
-
-    update();
-
-    readLock.lock();
-
-    try {
-        return read();
-    } finally {
-        readLock.unlock();
-    }
-
-} finally {
-    writeLock.unlock();
-}
-```
-
----
-
-# 21. Write Lock → Read Lock Is Allowed
-
-The important rule:
-
-```text
-Write → Read
-```
-
-can be used for downgrading.
-
-But the opposite direction is problematic.
-
----
-
-# 22. Read Lock → Write Lock Upgrade
-
-Consider:
-
-```java
-readLock.lock();
-
-try {
-
-    if (needsUpdate()) {
-        writeLock.lock();
-
-        try {
-            update();
-        } finally {
-            writeLock.unlock();
+        } else {
+            // could not acquire lockB
         }
-    }
 
-} finally {
-    readLock.unlock();
-}
-```
-
-This can deadlock when multiple readers attempt the upgrade.
-
----
-
-# 23. Why Read-to-Write Upgrade Is Dangerous
-
-Suppose:
-
-```text
-Thread A → Read Lock
-Thread B → Read Lock
-```
-
-Now both want to upgrade:
-
-```text
-Thread A → waiting for Write Lock
-Thread B → waiting for Write Lock
-```
-
-But the write lock cannot be granted while readers still hold the read lock.
-
-So:
-
-```text
-A holds READ → waits WRITE
-B holds READ → waits WRITE
-
-WRITE requires all READ holders to leave
-
-A waits for B
-B waits for A
-```
-
-Result:
-
-```text
-DEADLOCK
-```
-
-Therefore:
-
-> Do not assume that `ReentrantReadWriteLock` supports safe read-to-write lock upgrading.
-
----
-
-# 24. Important Interview Question
-
-**Can you upgrade a read lock to a write lock?**
-
-The safe interview answer:
-
-> `ReentrantReadWriteLock` does not provide a general-purpose atomic read-to-write upgrade mechanism. Attempting to acquire the write lock while holding the read lock can deadlock, particularly when multiple readers attempt the same upgrade.
-
-But:
-
-> A thread holding the write lock can acquire the read lock and then release the write lock, which is lock downgrading.
-
----
-
-# 25. Lock Downgrading vs Upgrading
-
-Memorize this:
-
-```text
-WRITE → READ
-      ↓
-   Downgrade
-      ↓
-Supported
-
-
-READ → WRITE
-      ↓
-   Upgrade
-      ↓
-Dangerous / not generally supported atomically
-```
-
-This is one of the most important concepts in this topic.
-
----
-
-# 26. Example: Cache With ReadWriteLock
-
-```java
-class Cache {
-
-    private final Map<String, String> cache = new HashMap<>();
-
-    private final ReentrantReadWriteLock lock =
-            new ReentrantReadWriteLock();
-
-    public String get(String key) {
-
-        lock.readLock().lock();
-
-        try {
-            return cache.get(key);
-        } finally {
-            lock.readLock().unlock();
-        }
-    }
-
-    public void put(String key, String value) {
-
-        lock.writeLock().lock();
-
-        try {
-            cache.put(key, value);
-        } finally {
-            lock.writeLock().unlock();
-        }
+    } finally {
+        lockA.unlock();
     }
 }
 ```
 
-Now:
+A more robust design can use:
 
-```text
-get()
- ↓
-read lock
- ↓
-multiple concurrent readers
+```java
+tryLock(timeout)
 ```
 
-while:
+and retry/back off when acquisition fails.
 
-```text
-put()
- ↓
-write lock
- ↓
-exclusive access
-```
+However:
+
+> `tryLock()` does not magically make a design deadlock-free.
+
+The overall locking protocol must still be correct.
 
 ---
 
-# 27. Why `HashMap` Alone Is Not Enough
+## 23. Lock Ordering
 
-This:
-
-```java
-Map<String, String> cache =
-        new HashMap<>();
-```
-
-does not become thread-safe merely because you use a `ReadWriteLock` somewhere in the class.
-
-All accesses that participate in the shared-state protocol must follow the same locking discipline.
+A common deadlock-prevention technique is to establish a global lock order.
 
 For example:
 
-```java
-public String get(String key) {
-    return cache.get(key);
-}
+```text
+Always acquire:
+
+Lock A
+   ↓
+Lock B
+   ↓
+Lock C
 ```
 
-if executed without the read lock while another thread modifies the map under the write lock, the overall design is not correctly synchronized.
-
-Consistency of the locking policy matters.
-
----
-
-# 28. `ReentrantReadWriteLock` and Conditions
-
-`ReentrantReadWriteLock` exposes:
-
-```java
-writeLock().newCondition()
-```
-
-for the write lock.
-
-The read lock does not support creating a `Condition`.
-
-Conceptually:
+Never:
 
 ```text
-ReentrantReadWriteLock
-       │
-       ├── ReadLock
-       │      └── no Condition
-       │
-       └── WriteLock
-              └── Condition
+Thread 1:
+A → B
+
+Thread 2:
+B → A
 ```
 
-Why?
+Instead:
 
-Conditions are tied to exclusive lock ownership and state changes. The read lock is shared among multiple threads, making it unsuitable for the standard `Condition` mechanism.
+```text
+Thread 1:
+A → B
+
+Thread 2:
+A → B
+```
+
+This eliminates one major source of circular wait.
 
 ---
 
-# 29. Using `Condition`
+## 24. Lock State Inspection
+
+`ReentrantLock` provides methods useful for diagnostics.
+
+Examples:
+
+```java
+lock.isLocked();
+
+lock.isHeldByCurrentThread();
+
+lock.getHoldCount();
+
+lock.hasQueuedThreads();
+
+lock.getQueueLength();
+```
+
+These can help with debugging and monitoring.
 
 Example:
 
 ```java
-Condition condition =
-        lock.writeLock().newCondition();
+if (lock.isHeldByCurrentThread()) {
+    lock.unlock();
+}
+```
+
+However, avoid using state-inspection methods as a substitute for proper synchronization logic.
+
+---
+
+## 25. `getHoldCount()`
+
+Because the lock is reentrant:
+
+```java
+lock.lock();
+lock.lock();
+```
+
+the current thread's hold count becomes:
+
+```text
+2
+```
+
+You can inspect it:
+
+```java
+int count = lock.getHoldCount();
 ```
 
 Then:
 
 ```java
-lock.writeLock().lock();
+lock.unlock();
+```
+
+reduces the hold count:
+
+```text
+2 → 1
+```
+
+and another:
+
+```java
+lock.unlock();
+```
+
+results in:
+
+```text
+1 → 0
+```
+
+---
+
+## 26. `isHeldByCurrentThread()`
+
+This method checks whether the current thread owns the lock.
+
+```java
+if (lock.isHeldByCurrentThread()) {
+    // current thread owns lock
+}
+```
+
+This can be useful for diagnostics and defensive code, but it should not normally be necessary for ordinary lock management.
+
+The preferred structure remains:
+
+```java
+lock.lock();
 
 try {
-
-    while (!conditionMet) {
-        condition.await();
-    }
-
-    update();
-
+    // work
 } finally {
-    lock.writeLock().unlock();
-}
-```
-
-The same fundamental rules as `Condition` with `ReentrantLock` apply.
-
----
-
-# 30. Fairness
-
-You can construct:
-
-```java
-ReentrantReadWriteLock lock =
-        new ReentrantReadWriteLock(true);
-```
-
-for fair mode.
-
-Or:
-
-```java
-ReentrantReadWriteLock lock =
-        new ReentrantReadWriteLock(false);
-```
-
-for non-fair mode.
-
-Default:
-
-```java
-new ReentrantReadWriteLock();
-```
-
-is non-fair.
-
----
-
-# 31. Why Fairness Matters More With Read/Write Locks
-
-Read/write locks have more complex contention patterns.
-
-Suppose:
-
-```text
-Readers continuously arrive
-```
-
-If readers are repeatedly allowed to acquire the lock while a writer waits, the writer could experience excessive delay.
-
-This is one reason the lock's acquisition policy matters.
-
-A fair implementation provides stronger ordering considerations for queued threads.
-
-However, fairness can reduce throughput.
-
----
-
-# 32. Reader Preference vs Writer Preference
-
-Conceptually, a read/write lock can have different policies:
-
-```text
-Reader preference
-    ↓
-favor readers
-
-Writer preference
-    ↓
-favor writers
-
-Fairness
-    ↓
-consider waiting order
-```
-
-The Java implementation's actual scheduling behavior should not be reduced to a simplistic "reader preference" or "writer preference" label.
-
-For interview discussions, focus on the documented fair/non-fair acquisition semantics and the possibility of writer starvation under inappropriate locking policies/workloads.
-
----
-
-# 33. Writer Starvation
-
-Consider:
-
-```text
-Reader A enters
-Reader B enters
-Reader C enters
-Reader D enters
-...
-```
-
-If readers continuously arrive and the implementation keeps admitting readers while a writer waits, the writer can potentially experience starvation.
-
-A well-designed read/write locking strategy must consider:
-
-```text
-Reader arrival rate
-Writer arrival rate
-Lock fairness
-Critical-section duration
-```
-
-This is one reason read/write locks should not be introduced merely because the workload has "more reads than writes."
-
----
-
-# 34. Read Lock Starvation
-
-The opposite problem can also occur conceptually.
-
-If writers continuously acquire the lock:
-
-```text
-Writer
-Writer
-Writer
-Writer
-...
-```
-
-readers may experience excessive waiting.
-
-Fairness and workload characteristics influence this behavior.
-
----
-
-# 35. `getReadLockCount()`
-
-`ReentrantReadWriteLock` provides:
-
-```java
-lock.getReadLockCount()
-```
-
-which returns the number of holds on the read lock.
-
-This is primarily useful for monitoring and diagnostics.
-
-It should not be used as a synchronization decision.
-
----
-
-# 36. `isWriteLocked()`
-
-You can check:
-
-```java
-lock.isWriteLocked()
-```
-
-to determine whether the write lock is currently held.
-
-Again, this is diagnostic information rather than a replacement for proper synchronization.
-
----
-
-# 37. `isWriteLockedByCurrentThread()`
-
-You can check:
-
-```java
-lock.isWriteLockedByCurrentThread()
-```
-
-This determines whether the current thread owns the write lock.
-
-This is useful when debugging complex locking code.
-
----
-
-# 38. `getReadHoldCount()`
-
-You can inspect the current thread's read-lock hold count:
-
-```java
-lock.getReadHoldCount()
-```
-
-For example:
-
-```text
-readLock.lock()
-    ↓
-count = 1
-
-readLock.lock()
-    ↓
-count = 2
-
-unlock()
-    ↓
-count = 1
-
-unlock()
-    ↓
-count = 0
-```
-
-This is primarily diagnostic.
-
----
-
-# 39. Lock Acquisition Methods
-
-Both returned locks implement `Lock`.
-
-Therefore you can use:
-
-```java
-readLock.lock();
-readLock.unlock();
-readLock.tryLock();
-readLock.lockInterruptibly();
-```
-
-and:
-
-```java
-writeLock.lock();
-writeLock.unlock();
-writeLock.tryLock();
-writeLock.lockInterruptibly();
-```
-
-The exact behavior differs because read and write locks have different compatibility rules.
-
----
-
-# 40. Timed Read Lock
-
-```java
-if (readLock.tryLock(100, TimeUnit.MILLISECONDS)) {
-    try {
-        return read();
-    } finally {
-        readLock.unlock();
-    }
-}
-```
-
-If the lock cannot be acquired within the timeout, the operation can fail or take an alternative path.
-
----
-
-# 41. Timed Write Lock
-
-```java
-if (writeLock.tryLock(100, TimeUnit.MILLISECONDS)) {
-    try {
-        update();
-    } finally {
-        writeLock.unlock();
-    }
-}
-```
-
-This can prevent a writer from waiting indefinitely.
-
----
-
-# 42. Interruptible Read Lock
-
-```java
-try {
-    readLock.lockInterruptibly();
-
-    try {
-        read();
-    } finally {
-        readLock.unlock();
-    }
-
-} catch (InterruptedException e) {
-    Thread.currentThread().interrupt();
+    lock.unlock();
 }
 ```
 
 ---
 
-# 43. Interruptible Write Lock
+## 27. `isLocked()` vs `isHeldByCurrentThread()`
+
+These are different.
 
 ```java
-try {
-    writeLock.lockInterruptibly();
-
-    try {
-        update();
-    } finally {
-        writeLock.unlock();
-    }
-
-} catch (InterruptedException e) {
-    Thread.currentThread().interrupt();
-}
+lock.isLocked();
 ```
 
-This is useful for cancellable operations.
+means:
 
----
+> Is the lock currently held by any thread?
 
-# 44. Read Lock Is Not Always "Free"
-
-A common misconception:
-
-> Readers never block each other.
-
-Not exactly.
-
-Readers can execute concurrently **with other readers**, but they can still be blocked by:
-
-* a writer
-* queued writers depending on acquisition policy
-* lock state transitions
-* contention
-* implementation constraints
-
-The read lock is shared, not universally non-blocking.
-
----
-
-# 45. Read Lock Does Not Mean Immutable
-
-Using:
+Whereas:
 
 ```java
-readLock.lock();
+lock.isHeldByCurrentThread();
 ```
 
-does not mean the underlying data is immutable.
+means:
 
-It means:
+> Does the current thread hold the lock?
 
-> The operation participates in the read-side synchronization protocol.
-
-The underlying object may still be mutable.
-
----
-
-# 46. Read Lock and Thread Safety
-
-A read lock is appropriate only if the operation is truly a read-only operation with respect to the protected state.
-
-This is potentially dangerous:
-
-```java
-readLock.lock();
-
-try {
-    list.add(value);
-} finally {
-    readLock.unlock();
-}
-```
-
-because the operation modifies shared state.
-
-Such modifications normally belong under the write lock.
-
----
-
-# 47. Atomicity of Compound Operations
-
-Suppose:
-
-```java
-if (!cache.containsKey(key)) {
-    cache.put(key, value);
-}
-```
-
-Using the read lock for the first operation and write lock for the second does not automatically make the entire operation atomic.
-
-Another thread can modify the state between them.
-
-For example:
+Example:
 
 ```text
-Thread A:
-READ → key absent
+Thread A owns lock
 
 Thread B:
-WRITE → key inserted
-
-Thread A:
-WRITE → key inserted again
+isLocked()              → true
+isHeldByCurrentThread() → false
 ```
-
-If the entire operation requires atomicity, the synchronization strategy must protect the whole logical operation.
 
 ---
 
-# 48. Read Lock and Check-Then-Act
+## 28. Fairness and `tryLock()`
 
-This is a common interview trap.
+A subtle interview point:
+
+Even when a `ReentrantLock` is configured as fair, untimed:
 
 ```java
-readLock.lock();
-
-try {
-    if (!map.containsKey(key)) {
-        // need to write
-    }
-} finally {
-    readLock.unlock();
-}
+tryLock()
 ```
 
-You cannot safely assume that you can simply acquire the write lock while still holding the read lock.
+can acquire the lock immediately if it is available without necessarily honoring the fairness queue in the same way as a blocking acquisition.
 
-Instead, redesign the operation.
-
-Possible strategies:
-
-* acquire write lock for the whole operation
-* use another concurrency primitive
-* use atomic map operations
-* use a different data structure
+This is one reason fairness should be understood as a lock-acquisition policy rather than a guarantee that every acquisition strictly follows FIFO order.
 
 ---
 
-# 49. ReadWriteLock vs ReentrantLock
+## 29. `ReentrantLock` Internals
 
-| Feature             | `ReentrantLock`          | `ReentrantReadWriteLock` |
-| ------------------- | ------------------------ | ------------------------ |
-| Read concurrency    | No                       | Yes                      |
-| Write concurrency   | No                       | No                       |
-| Reentrant           | Yes                      | Yes                      |
-| `tryLock()`         | Yes                      | Yes                      |
-| Timed locking       | Yes                      | Yes                      |
-| Interruptible       | Yes                      | Yes                      |
-| Fairness            | Yes                      | Yes                      |
-| Multiple conditions | Yes                      | Write lock               |
-| Complexity          | Lower                    | Higher                   |
-| Best for            | General exclusive access | Read-heavy shared state  |
-
----
-
-# 50. ReadWriteLock vs `synchronized`
-
-| Feature                   | `synchronized` | `ReentrantReadWriteLock` |
-| ------------------------- | -------------- | ------------------------ |
-| Exclusive synchronization | Yes            | Yes                      |
-| Concurrent reads          | No             | Yes                      |
-| Explicit control          | No             | Yes                      |
-| Timed acquisition         | No             | Yes                      |
-| Interruptible acquisition | Limited        | Yes                      |
-| Fairness option           | No             | Yes                      |
-| Conditions                | `wait/notify`  | Write-lock Condition     |
-| Simplicity                | High           | Lower                    |
-
----
-
-# 51. ReadWriteLock vs ConcurrentHashMap
-
-A very important design question:
-
-> If I need concurrent reads and writes, why not just use `ConcurrentHashMap`?
-
-Because they solve different problems.
-
-`ConcurrentHashMap` provides concurrency semantics for a specific data structure.
-
-`ReentrantReadWriteLock` can protect an arbitrary collection of related state.
-
-For example:
-
-```text
-cache
-+
-statistics
-+
-metadata
-+
-configuration
-```
-
-might need to change atomically as one logical unit.
-
-A lock can protect that invariant.
-
-Use `ConcurrentHashMap` when the problem is primarily concurrent map access.
-
-Use `ReadWriteLock` when you need to coordinate a larger shared state/invariant.
-
----
-
-# 52. Real-World Example: Configuration Service
-
-Suppose:
+`ReentrantLock` is built using:
 
 ```java
-class ConfigService {
-
-    private Map<String, String> config;
-}
+AbstractQueuedSynchronizer
 ```
 
-Operations:
-
-```text
-GET /config/key
-```
-
-are extremely frequent.
-
-Occasionally:
-
-```text
-POST /config/reload
-```
-
-replaces configuration.
-
-A read/write lock can model:
-
-```text
-GET
- ↓
-read lock
- ↓
-concurrent reads
-
-
-RELOAD
- ↓
-write lock
- ↓
-exclusive replacement
-```
-
-This is a natural read-heavy workload.
-
----
-
-# 53. Real-World Example: In-Memory Cache
-
-Consider:
-
-```text
-10,000 reads/sec
-100 writes/sec
-```
-
-A read/write lock may allow many cache reads to execute concurrently.
-
-However, if the cache itself can use a purpose-built concurrent data structure, that may be preferable.
-
-Always evaluate the actual workload.
-
----
-
-# 54. ReadWriteLock and Immutable Snapshots
-
-An alternative design can sometimes be even better than read/write locking.
-
-Instead of modifying a shared structure in place:
-
-```text
-Current configuration
-        ↓
-mutate
-```
-
-build a new immutable snapshot:
-
-```text
-New configuration
-        ↓
-publish
-        ↓
-replace reference
-```
-
-Readers can then access the immutable snapshot concurrently.
-
-This connects read/write locking to broader concurrency design techniques:
-
-```text
-locking
-vs
-immutability
-vs
-copy-on-write
-vs
-atomic publication
-```
-
----
-
-# 55. Internal Design — High Level
-
-`ReentrantReadWriteLock` is implemented using the Java concurrency framework and `AbstractQueuedSynchronizer`.
+or **AQS**.
 
 Conceptually:
 
 ```text
-ReentrantReadWriteLock
-          │
-          ↓
-         AQS
-          │
-          ↓
- Shared synchronization state
-          │
-     ┌────┴────┐
-     ↓         ↓
- Readers    Writer
+ReentrantLock
+      │
+      ▼
+AbstractQueuedSynchronizer
+      │
+      ├── synchronization state
+      ├── owner
+      └── waiting queue
 ```
 
-The implementation needs to track:
+When a thread cannot immediately acquire the lock, AQS provides the infrastructure for managing waiting threads.
+
+Conceptually:
 
 ```text
-read holds
-+
-write ownership
-+
-reentrancy
-+
-waiting threads
+Thread A
+   │
+   ▼
+Lock acquired
+   │
+   ▼
+Critical section
+
+
+Thread B
+   │
+   ▼
+Acquire attempt
+   │
+   ▼
+AQS queue
+   │
+   ▼
+Wait
 ```
 
-This makes it considerably more complex than a simple exclusive lock.
+AQS is a major building block of Java's concurrency framework.
 
 ---
 
-# 56. Shared vs Exclusive Acquisition
+## 30. High-Level AQS Model
 
-A useful conceptual connection is:
+A simplified conceptual model is:
+
+```text
+                 ReentrantLock
+                      │
+                      ▼
+                    AQS
+                      │
+             ┌────────┴────────┐
+             ↓                 ↓
+       Synchronization      Wait Queue
+           State                │
+             │                  ├── Thread B
+             │                  ├── Thread C
+             │                  └── Thread D
+             ↓
+       Lock Ownership
+```
+
+For a reentrant lock, the state must represent repeated acquisition by the same thread.
+
+Conceptually:
+
+```text
+First acquisition
+    ↓
+state = 1
+
+Same thread acquires again
+    ↓
+state = 2
+
+unlock()
+    ↓
+state = 1
+
+unlock()
+    ↓
+state = 0
+```
+
+---
+
+## 31. `ReentrantLock` vs `ReentrantReadWriteLock`
+
+| Feature          | ReentrantLock            | ReentrantReadWriteLock |
+| ---------------- | ------------------------ | ---------------------- |
+| Lock type        | Exclusive                | Read/write             |
+| Multiple readers | No                       | Yes                    |
+| Multiple writers | No                       | No                     |
+| Reentrant        | Yes                      | Yes                    |
+| `tryLock()`      | Yes                      | Yes                    |
+| Fairness         | Yes                      | Yes                    |
+| Conditions       | Yes                      | Yes, via write lock    |
+| Best for         | General exclusive access | Read-heavy workloads   |
+
+Mental model:
 
 ```text
 ReentrantLock
-      ↓
-Exclusive mode
+     ↓
+One thread at a time
 
 
 ReentrantReadWriteLock
-      ↓
-Shared mode   → Read lock
-Exclusive mode → Write lock
+     ↓
+Many readers
+     +
+One exclusive writer
 ```
-
-This is one reason AQS is useful as a general concurrency framework.
 
 ---
 
-# 57. Conceptual Synchronization State
+## 32. When Should You Use `ReentrantLock`?
 
-You can think of the lock state conceptually as:
+Use it when you need features such as:
+
+### 1. Non-blocking acquisition
+
+```java
+tryLock()
+```
+
+### 2. Timed acquisition
+
+```java
+tryLock(timeout, unit)
+```
+
+### 3. Interruptible acquisition
+
+```java
+lockInterruptibly()
+```
+
+### 4. Fairness
+
+```java
+new ReentrantLock(true)
+```
+
+### 5. Multiple conditions
+
+```java
+lock.newCondition()
+```
+
+If none of these are required, `synchronized` is often simpler.
+
+---
+
+## 33. When Should You Prefer `synchronized`?
+
+Prefer:
+
+```java
+synchronized
+```
+
+when:
+
+* locking requirements are simple
+* you don't need timed acquisition
+* you don't need `tryLock()`
+* you don't need custom fairness
+* you don't need multiple conditions
+* automatic lock release is desirable
+* simpler code is preferred
+
+A useful rule:
 
 ```text
-No writer
-Read count = N
-      ↓
-N readers can coexist
+Need simple mutual exclusion?
+        ↓
+synchronized
+
+Need advanced lock control?
+        ↓
+ReentrantLock
+```
+
+---
+
+## 34. Common Mistakes
+
+### Mistake 1: Forgetting `unlock()`
+
+Bad:
+
+```java
+lock.lock();
+
+doSomething();
+
+lock.unlock();
+```
+
+Better:
+
+```java
+lock.lock();
+
+try {
+    doSomething();
+} finally {
+    lock.unlock();
+}
+```
+
+---
+
+### Mistake 2: Unlocking from another thread
+
+A lock should be released by its owning thread.
+
+Do not design code where one thread acquires the lock and another thread arbitrarily releases it.
+
+---
+
+### Mistake 3: Calling `unlock()` without ownership
+
+```java
+lock.unlock();
+```
+
+without the current thread owning the lock can result in:
+
+```text
+IllegalMonitorStateException
+```
+
+---
+
+### Mistake 4: Assuming `tryLock()` solves deadlocks
+
+`tryLock()` is a tool for controlling acquisition behavior.
+
+It does not automatically make a multi-lock design safe.
+
+---
+
+### Mistake 5: Ignoring interruption
+
+If using:
+
+```java
+lock.lockInterruptibly();
 ```
 
 or:
 
-```text
-Writer = Thread A
-Write hold count = N
-Read state must satisfy compatibility rules
+```java
+lock.tryLock(timeout, unit);
 ```
 
-The actual JDK implementation packs synchronization state efficiently rather than exposing a simple Java object containing these counters.
+handle `InterruptedException` correctly.
 
----
-
-# 58. Why the Implementation Is More Complex
-
-An exclusive lock only needs to answer:
-
-```text
-Is the lock free?
-Who owns it?
-```
-
-A read/write lock must additionally reason about:
-
-```text
-How many readers exist?
-Who owns the writer lock?
-Is the current reader reentering?
-Is the current writer reentering?
-Who is waiting?
-Should a new reader be admitted?
-```
-
-Therefore:
-
-```text
-ReentrantLock
-    ↓
-simpler state model
-
-ReentrantReadWriteLock
-    ↓
-more complex state model
-```
-
-This complexity has a performance cost.
-
----
-
-# 59. Performance Trade-Off
-
-The fundamental trade-off is:
-
-```text
-ReadWriteLock
-      ↓
-more concurrency for reads
-      ↓
-more bookkeeping
-      ↓
-more complexity
-```
-
-It is beneficial only when the workload justifies that overhead.
-
-A rough conceptual decision:
-
-```text
-Mostly writes
-    ↓
-ReentrantLock
-
-
-Mostly reads
-    ↓
-Consider ReadWriteLock
-
-
-Huge read concurrency
-+
-immutable data possible
-    ↓
-Consider immutable snapshots / copy-on-write
-
-
-Map-specific problem
-    ↓
-Consider ConcurrentHashMap
-```
-
-This is a design decision, not a rule.
-
----
-
-# 60. Common Mistakes
-
-## Mistake 1 — Using the read lock for writes
+A common pattern is:
 
 ```java
-readLock.lock();
+catch (InterruptedException e) {
+    Thread.currentThread().interrupt();
+}
+```
+
+---
+
+### Mistake 6: Making every method lock manually
+
+Don't introduce explicit locking everywhere.
+
+First determine:
+
+```text
+Is state shared?
+        ↓
+Is mutation possible?
+        ↓
+Is synchronization actually required?
+        ↓
+What is the smallest correct critical section?
+```
+
+---
+
+## 35. Performance Considerations
+
+`ReentrantLock` is not automatically faster than `synchronized`.
+
+The choice should be based on requirements and measurements.
+
+Potential sources of overhead include:
+
+* lock contention
+* blocking
+* context switching
+* queue management
+* cache effects
+* critical-section size
+* thread count
+
+For high-performance systems, measure:
+
+```text
+Throughput
+Latency
+Lock contention
+CPU utilization
+Blocked time
+Queue length
+```
+
+before changing the synchronization strategy.
+
+---
+
+## 36. Production Considerations
+
+When using `ReentrantLock` in production code:
+
+### Keep lock ownership obvious
+
+```java
+lock.lock();
 
 try {
-    map.put(key, value);
+    updateState();
 } finally {
-    readLock.unlock();
+    lock.unlock();
 }
 ```
 
-Incorrect.
-
-Use the write lock for mutation.
-
----
-
-## Mistake 2 — Attempting read-to-write upgrade
+### Keep critical sections small
 
 ```java
-readLock.lock();
+prepareData();
+
+lock.lock();
 
 try {
-    writeLock.lock();
+    updateSharedState();
+} finally {
+    lock.unlock();
 }
+
+performSlowIO();
 ```
 
-This can deadlock.
+### Avoid inconsistent lock ordering
 
----
+```text
+Always:
+A → B → C
+```
 
-## Mistake 3 — Forgetting reentrant unlocks
+### Be careful with cancellation
 
-If a thread acquires a lock twice:
+If lock acquisition can block for a long time, consider:
 
 ```java
-readLock.lock();
-readLock.lock();
+lock.lockInterruptibly();
 ```
 
-it needs two corresponding unlocks:
+or:
 
 ```java
-readLock.unlock();
-readLock.unlock();
+tryLock(timeout)
 ```
 
----
-
-## Mistake 4 — Assuming readers never block
-
-Readers can be blocked by writers and the lock's acquisition policy.
+depending on the application.
 
 ---
 
-## Mistake 5 — Assuming ReadWriteLock is always faster
+## 37. Interview Questions
 
-It can be slower when:
+### Beginner
 
-* contention is low
-* reads are extremely short
-* writes are frequent
-* lock overhead dominates
+1. What is `ReentrantLock`?
+2. Why is it called reentrant?
+3. How do you use `ReentrantLock`?
+4. Why should `unlock()` be inside `finally`?
+5. What happens if a thread tries to acquire an already-held lock?
+6. What is the difference between `lock()` and `unlock()`?
+7. Can multiple threads hold a `ReentrantLock` simultaneously?
+
+### Intermediate
+
+1. What is the difference between `ReentrantLock` and `synchronized`?
+2. What is `tryLock()`?
+3. What is `lockInterruptibly()`?
+4. What is the difference between `tryLock()` and `tryLock(timeout)`?
+5. What is a fair `ReentrantLock`?
+6. What is lock reentrancy?
+7. What happens if `unlock()` is called by a thread that does not own the lock?
+8. What is a `Condition`?
+9. Why can `ReentrantLock` have multiple conditions?
+10. When would you choose `ReentrantLock` over `synchronized`?
+
+### SDE2
+
+1. How does `ReentrantLock` work internally?
+2. What is AQS?
+3. How does AQS maintain waiting threads?
+4. How does reentrancy work internally?
+5. How would you avoid deadlock when multiple `ReentrantLock`s are involved?
+6. How does fairness affect throughput?
+7. How would you implement producer-consumer using `ReentrantLock` and `Condition`?
+8. Why is `tryLock()` useful in multi-lock scenarios?
+9. What is the difference between `Condition.await()` and `Object.wait()`?
+10. When should you prefer `ReentrantLock` over `ReentrantReadWriteLock`?
+
+### SDE3 / Advanced
+
+1. Explain the relationship between `ReentrantLock` and AQS.
+2. How does AQS represent exclusive synchronization state?
+3. How are waiting threads queued?
+4. How does a thread transition from waiting to owning the lock?
+5. How does reentrant acquisition affect the synchronization state?
+6. How does fair mode differ from non-fair mode internally?
+7. Why doesn't `tryLock()` necessarily behave like a fair queued acquisition?
+8. How would you diagnose high lock contention in production?
+9. How would you redesign a heavily contended `ReentrantLock`?
+10. When would lock-free or immutable designs be preferable?
 
 ---
 
-# 61. Common Interview Traps
+## 38. Common Interview Traps
 
 ### Trap 1
 
-> "Read lock allows everyone to read regardless of writers."
+> "`ReentrantLock` is always better than `synchronized`."
 
-False.
+**Incorrect.**
 
-A write lock is incompatible with the read lock.
+It provides more features, but also introduces explicit lock management and additional complexity.
 
 ---
 
 ### Trap 2
 
-> "You can safely upgrade read lock to write lock."
+> "`ReentrantLock` is always faster."
 
-False as a general assumption.
+**Incorrect.**
 
-Read-to-write upgrade is not an atomic operation provided by `ReentrantReadWriteLock` and can deadlock.
+Performance depends on workload, contention, JVM behavior, critical-section size, and application architecture.
 
 ---
 
 ### Trap 3
 
-> "Write lock allows the owning thread to acquire the read lock."
+> "`tryLock()` blocks until the lock becomes available."
 
-There are subtleties here, but lock downgrading is explicitly supported: a writer can acquire the read lock before releasing the write lock.
+**Incorrect.**
+
+The no-argument version:
+
+```java
+tryLock()
+```
+
+returns immediately.
 
 ---
 
 ### Trap 4
 
-> "Read lock means the underlying object cannot change."
+> "A fair lock guarantees strict FIFO ordering."
 
-False.
+**Not necessarily.**
 
-The lock only coordinates code that follows the locking protocol.
+Fairness provides a stronger acquisition-order policy, but it is not equivalent to a universal strict FIFO guarantee for every interaction with the lock API.
 
 ---
 
 ### Trap 5
 
-> "ConcurrentHashMap makes every compound operation atomic."
+> "Any thread can call `unlock()`."
 
-False.
+**Incorrect.**
 
-Only operations whose API explicitly provides atomicity have those guarantees.
-
----
-
-# 62. Interview Questions — Basic
-
-1. What is `ReadWriteLock`?
-2. Why do we need read/write locks?
-3. What is the difference between read and write locks?
-4. Can multiple threads hold the read lock?
-5. Can multiple threads hold the write lock?
-6. Can a reader and writer hold their locks simultaneously?
-7. What is `ReentrantReadWriteLock`?
-8. Is `ReentrantReadWriteLock` reentrant?
-9. Is it fair by default?
-10. How do you obtain the read lock?
+The thread releasing a `ReentrantLock` must own it.
 
 ---
 
-# 63. Interview Questions — Intermediate
+### Trap 6
 
-11. What is the difference between `ReentrantLock` and `ReentrantReadWriteLock`?
-12. When should you use a read/write lock?
-13. When should you avoid it?
-14. What is lock downgrading?
-15. What is lock upgrading?
-16. Can you upgrade a read lock to a write lock?
-17. Why can read-to-write upgrading deadlock?
-18. Why is write-to-read downgrading safe?
-19. Can the read lock be reentrant?
-20. Can the write lock be reentrant?
-21. Can a read lock create a `Condition`?
-22. Why can only the write lock create a `Condition`?
-23. What is writer starvation?
-24. How does fairness affect a read/write lock?
+> "`ReentrantLock` eliminates deadlocks."
+
+**Incorrect.**
+
+Poor lock ordering can still produce deadlocks.
 
 ---
 
-# 64. Interview Questions — SDE2
-
-25. Explain the compatibility matrix of `ReentrantReadWriteLock`.
-26. Explain lock downgrading with an example.
-27. Explain why read-to-write upgrade can deadlock.
-28. How would you implement a thread-safe read-heavy cache?
-29. When would you choose `ConcurrentHashMap` instead?
-30. How does `ReentrantReadWriteLock` provide memory visibility?
-31. How does reentrancy work for the read lock?
-32. How does reentrancy work for the write lock?
-33. How would you diagnose read/write lock contention?
-34. How would you reduce writer starvation?
-35. Why might `ReentrantLock` outperform `ReentrantReadWriteLock` even for a read-heavy workload?
-
----
-
-# 65. Interview Questions — SDE3
-
-36. Explain how `ReentrantReadWriteLock` is implemented using AQS.
-37. How is shared acquisition different from exclusive acquisition?
-38. How does the implementation track read and write state?
-39. How does reentrancy interact with synchronization state?
-40. How does fair vs non-fair acquisition affect reader/writer behavior?
-41. How would you design a high-throughput read-heavy data structure?
-42. When would you choose immutable snapshots over a read/write lock?
-43. When would you choose copy-on-write?
-44. When would you choose `StampedLock` instead?
-45. How would you benchmark `ReentrantLock` vs `ReentrantReadWriteLock`?
-46. How would you prevent a high-frequency read workload from starving writes?
-47. How would you redesign a read/write lock if writers are latency-sensitive?
-48. What are the scalability limitations of read/write locking?
-
----
-
-# 66. Decision Framework
-
-Use this mental model:
+## 39. Key Takeaways
 
 ```text
-Need mutual exclusion?
-        │
-        ↓
+1. ReentrantLock provides explicit mutual exclusion.
+2. It is reentrant.
+3. The owning thread can acquire the same lock multiple times.
+4. Every successful acquisition must have a corresponding unlock.
+5. unlock() should normally be placed inside finally.
+6. tryLock() allows non-blocking acquisition.
+7. tryLock(timeout) provides bounded waiting.
+8. lockInterruptibly() allows interruptible lock acquisition.
+9. ReentrantLock supports fair and non-fair modes.
+10. Condition provides flexible thread coordination.
+11. A lock can have multiple Condition objects.
+12. ReentrantLock does not automatically prevent deadlocks.
+13. Lock ordering is important when multiple locks are involved.
+14. ReentrantLock is built on AbstractQueuedSynchronizer.
+15. synchronized is often preferable when advanced lock features are unnecessary.
+```
+
+---
+
+## 40. Mental Model
+
+The simplest way to remember `ReentrantLock`:
+
+```text
+                    ReentrantLock
+                         │
+          ┌──────────────┼──────────────┐
+          ↓              ↓              ↓
+      Reentrant       Explicit       Advanced
+      Ownership       Control        Features
+          │              │              │
+          ↓              ↓              ├── tryLock()
+     Same thread      lock()            ├── timeout
+     can acquire     unlock()           ├── interrupt
+     repeatedly                        ├── fairness
+                                       └── Condition
+```
+
+Compare the two primary Java locking mechanisms:
+
+```text
+                 Locking
+                    │
+          ┌─────────┴─────────┐
+          ↓                   ↓
+     synchronized       ReentrantLock
+          │                   │
+    Simple / automatic   Flexible / explicit
+          │                   │
+    Monitor             Advanced APIs
+          │                   │
+    wait/notify          Condition
+                              │
+                       tryLock / timeout
+                              │
+                       interruptibility
+                              │
+                           fairness
+```
+
+---
+
+## 41. Related Topics
+
+This topic connects directly to:
+
+```text
+synchronized
+      ↓
+Intrinsic Locks
+      ↓
 ReentrantLock
-        │
-        │
-        ├── Mostly reads?
-        │       │
-        │       ↓
-        │   ReadWriteLock
-        │
-        ├── Map-specific concurrency?
-        │       │
-        │       ↓
-        │   ConcurrentHashMap
-        │
-        └── Mostly immutable data?
-                │
-                ↓
-        Immutable Snapshot /
-        Copy-on-Write
+      │
+      ├── Condition
+      │
+      ├── tryLock
+      │
+      ├── Fairness
+      │
+      └── AQS
+            │
+            ├── ReentrantReadWriteLock
+            │
+            └── Other synchronizers
 ```
 
-And:
+### Next Topic
 
 ```text
-Need optimistic reads?
-        ↓
-Consider StampedLock
+03-Synchronization-and-Locks/
+└── 04-ReadWriteLock-and-ReentrantReadWriteLock.md
 ```
 
-That leads directly to the next topic.
-
----
-
-# 67. Cheat Sheet
-
-```java
-ReentrantReadWriteLock lock =
-        new ReentrantReadWriteLock();
-```
-
-### Read lock
-
-```java
-lock.readLock().lock();
-
-try {
-    read();
-} finally {
-    lock.readLock().unlock();
-}
-```
-
-### Write lock
-
-```java
-lock.writeLock().lock();
-
-try {
-    write();
-} finally {
-    lock.writeLock().unlock();
-}
-```
-
-### Fair lock
-
-```java
-new ReentrantReadWriteLock(true);
-```
-
-### Read lock
-
-```java
-lock.readLock();
-```
-
-### Write lock
-
-```java
-lock.writeLock();
-```
-
-### Read hold count
-
-```java
-lock.getReadHoldCount();
-```
-
-### Total read lock count
-
-```java
-lock.getReadLockCount();
-```
-
-### Write lock held?
-
-```java
-lock.isWriteLocked();
-```
-
-### Current thread owns write lock?
-
-```java
-lock.isWriteLockedByCurrentThread();
-```
-
----
-
-# 68. Key Takeaways
-
-```text
-1. ReadWriteLock separates reads from writes.
-
-2. Multiple readers can execute concurrently.
-
-3. A writer requires exclusive access.
-
-4. Read + Read → allowed.
-
-5. Read + Write → blocked.
-
-6. Write + Read → blocked.
-
-7. Write + Write → blocked.
-
-8. ReentrantReadWriteLock supports reentrancy.
-
-9. Write → Read downgrading is supported.
-
-10. Read → Write upgrading is not generally supported atomically
-    and can deadlock.
-
-11. Read locks cannot create Conditions.
-
-12. Write locks can create Conditions.
-
-13. Fairness can improve waiting-time predictability but may reduce throughput.
-
-14. ReadWriteLock is most useful for read-heavy workloads with meaningful contention.
-
-15. It is not automatically faster than ReentrantLock.
-
-16. ConcurrentHashMap may be preferable for map-specific concurrency.
-
-17. Immutable snapshots can sometimes eliminate the need for read/write locking.
-
-18. Read/write locks introduce more complexity than simple exclusive locks.
-
-19. All accesses to protected shared state must follow a consistent locking protocol.
-
-20. ReentrantReadWriteLock is built on Java's AQS-based concurrency infrastructure.
-```
-
----
-
-# 69. Position in Your Learning Path
-
-You now have:
-
-```text
-01 synchronized and Monitors
-          ↓
-02 Intrinsic Locks and Reentrancy
-          ↓
-03 ReentrantLock
-          ↓
-04 ReadWriteLock and ReentrantReadWriteLock
-          ↓
-05 StampedLock
-```
-
-The next topic, **`05-StampedLock.md`**, should go deeper into the major idea that `ReentrantReadWriteLock` does not provide:
-
-```text
-                    StampedLock
-                        │
-          ┌─────────────┼─────────────┐
-          ↓             ↓             ↓
-      Write Lock    Read Lock    Optimistic Read
-                                      │
-                                      ↓
-                              validate(stamp)
-                                      │
-                                      ↓
-                          optimistic concurrency
-```
-
-That topic is particularly valuable for **SDE2/SDE3 interviews** because it forces you to understand the trade-off between traditional locking and optimistic concurrency.
+The next topic extends the exclusive locking model into **shared read access + exclusive write access**, which is the foundation for understanding `ReentrantReadWriteLock` and later `StampedLock`.

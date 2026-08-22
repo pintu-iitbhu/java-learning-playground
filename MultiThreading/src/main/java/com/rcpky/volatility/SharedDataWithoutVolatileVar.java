@@ -1,8 +1,8 @@
 package com.rcpky.volatility;
 
-public class SharedDataWithoutVolatileVar {
+public class  SharedDataWithoutVolatileVar {
     //this can be made volatile to avoid race condition
-    boolean flag = false;
+    volatile boolean flag = false;
 
     public synchronized void writer() {
         flag = true;
@@ -22,5 +22,18 @@ public class SharedDataWithoutVolatileVar {
         }
         System.out.println("Reader detected flag change");
         flag = false;
+    }
+
+//System.out.println() is synchronized.
+    public void readerAgain(){
+        while (!flag) {
+//            System.out.println("Reader waiting for flag change");
+        }
+        System.out.println("Reader detected flag change");
+    }
+
+    public void writerAgain(){
+        flag = true;
+        System.out.println("Writer set flag to true");
     }
 }

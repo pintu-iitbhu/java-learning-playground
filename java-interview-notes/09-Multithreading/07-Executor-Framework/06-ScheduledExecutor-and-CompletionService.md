@@ -1,1153 +1,1556 @@
-# Concurrent Collections Overview
+# ScheduledExecutor and CompletionService
 
-## 1. Introduction
+## 1. Overview
 
-Concurrent collections are data structures provided by the Java Collections Framework that are designed to be safely accessed and modified by multiple threads concurrently.
+`ScheduledExecutorService` and `CompletionService` are higher-level concurrency utilities provided by the Java Executor framework.
 
-Traditional collections such as:
+They solve two different problems:
 
-```java
-ArrayList
-HashMap
-HashSet
-LinkedList
-```
+| API                        | Primary Purpose                                                               |
+| -------------------------- | ----------------------------------------------------------------------------- |
+| `ScheduledExecutorService` | Execute tasks after a delay or periodically                                   |
+| `CompletionService`        | Submit multiple asynchronous tasks and consume their results as they complete |
 
-are **not thread-safe** when multiple threads perform concurrent modifications.
-
-Java provides specialized concurrent collections in the `java.util.concurrent` package:
+Both are built on top of the Executor framework and are useful when working with asynchronous, concurrent, and production-grade applications.
 
 ```text
-java.util.concurrent
-├── ConcurrentHashMap
-├── ConcurrentLinkedQueue
-├── ConcurrentLinkedDeque
-├── CopyOnWriteArrayList
-├── CopyOnWriteArraySet
-├── BlockingQueue
-│   ├── ArrayBlockingQueue
-│   ├── LinkedBlockingQueue
-│   ├── PriorityBlockingQueue
-│   ├── DelayQueue
-│   └── SynchronousQueue
-├── ConcurrentSkipListMap
-└── ConcurrentSkipListSet
-```
-
-These collections provide different concurrency guarantees and performance characteristics depending on the workload.
-
----
-
-# 2. Why Do We Need Concurrent Collections?
-
-Consider a normal `HashMap`:
-
-```java
-Map<String, Integer> map = new HashMap<>();
-
-map.put("A", 100);
-```
-
-If multiple threads modify the same map concurrently:
-
-```text
-Thread 1 ──┐
-           ├──> HashMap
-Thread 2 ──┤
-           │
-Thread 3 ──┘
-```
-
-the collection can experience:
-
-* Race conditions
-* Lost updates
-* Visibility problems
-* Structural corruption
-* Unexpected exceptions
-* Inconsistent results
-
-A simple solution would be:
-
-```java
-Map<String, Integer> map =
-        Collections.synchronizedMap(new HashMap<>());
-```
-
-This makes individual operations synchronized, but it can introduce significant contention.
-
-Concurrent collections are designed to provide better concurrency than simply putting one large lock around the entire collection.
-
----
-
-# 3. Concurrent Collections vs Synchronized Collections
-
-There are two fundamentally different approaches.
-
-## 3.1 Synchronized Collection
-
-Example:
-
-```java
-Map<String, Integer> map =
-        Collections.synchronizedMap(new HashMap<>());
-```
-
-Conceptually:
-
-```text
-Thread 1 ──> LOCK ──> HashMap operation ──> UNLOCK
-Thread 2 ──> WAIT
-Thread 3 ──> WAIT
-```
-
-Only one thread can generally execute a synchronized operation at a time.
-
----
-
-## 3.2 Concurrent Collection
-
-Example:
-
-```java
-Map<String, Integer> map =
-        new ConcurrentHashMap<>();
-```
-
-The implementation is designed to allow multiple threads to make progress concurrently where possible.
-
-Conceptually:
-
-```text
-Thread 1 ──> bucket/operation A
-Thread 2 ──> bucket/operation B
-Thread 3 ──> bucket/operation C
-```
-
-The actual implementation differs by collection, but the key idea is:
-
-> Minimize unnecessary contention while maintaining thread safety.
-
----
-
-# 4. Main Categories
-
-Concurrent collections can be broadly divided into four categories.
-
-```text
-Concurrent Collections
-│
-├── Concurrent Maps
-│   ├── ConcurrentHashMap
-│   └── ConcurrentSkipListMap
-│
-├── Concurrent Queues
-│   ├── ConcurrentLinkedQueue
-│   ├── ConcurrentLinkedDeque
-│   └── BlockingQueue implementations
-│
-├── Copy-on-Write Collections
-│   ├── CopyOnWriteArrayList
-│   └── CopyOnWriteArraySet
-│
-└── Concurrent Sorted Collections
-    ├── ConcurrentSkipListMap
-    └── ConcurrentSkipListSet
+Executor Framework
+        │
+        ├── Executor
+        │
+        ├── ExecutorService
+        │
+        ├── ScheduledExecutorService
+        │
+        └── CompletionService
 ```
 
 ---
 
-# 5. ConcurrentHashMap
+# 2. ScheduledExecutorService
 
-`ConcurrentHashMap` is one of the most important concurrent collections in Java.
+## 2.1 What is ScheduledExecutorService?
 
-```java
-Map<String, Integer> map =
-        new ConcurrentHashMap<>();
-```
+`ScheduledExecutorService` is an `ExecutorService` that can schedule commands to execute:
 
-It provides a thread-safe map implementation optimized for concurrent access.
+1. After a specified delay
+2. Periodically at a fixed rate
+3. Periodically with a fixed delay between executions
 
-Example:
-
-```java
-ConcurrentHashMap<String, Integer> counts =
-        new ConcurrentHashMap<>();
-
-counts.put("Java", 1);
-counts.put("Go", 2);
-
-Integer value = counts.get("Java");
-```
-
-It supports concurrent reads and updates without requiring the entire map to be locked.
-
----
-
-## 5.1 Important Operations
+It is defined by:
 
 ```java
-put()
-get()
-remove()
-
-putIfAbsent()
-compute()
-computeIfAbsent()
-computeIfPresent()
-
-merge()
-replace()
-replaceAll()
+public interface ScheduledExecutorService extends ExecutorService
 ```
 
-These compound operations are especially important in concurrent programming.
-
-Example:
+The most common implementation is:
 
 ```java
-counts.merge("Java", 1, Integer::sum);
-```
-
-This is preferable to:
-
-```java
-if (!counts.containsKey("Java")) {
-    counts.put("Java", 1);
-} else {
-    counts.put("Java", counts.get("Java") + 1);
-}
-```
-
-The second version contains a race condition because the operations are not atomic as a group.
-
----
-
-# 6. Why HashMap + synchronized Is Different
-
-Consider:
-
-```java
-Map<String, Integer> map =
-        Collections.synchronizedMap(new HashMap<>());
-```
-
-versus:
-
-```java
-ConcurrentHashMap<String, Integer> map =
-        new ConcurrentHashMap<>();
-```
-
-The important distinction is not simply:
-
-```text
-thread-safe
-vs
-not thread-safe
-```
-
-Both can provide thread-safe individual operations.
-
-The important distinction is:
-
-```text
-synchronizedMap
-    ↓
-coarse-grained synchronization
-
-ConcurrentHashMap
-    ↓
-concurrency-oriented implementation
-    ↓
-lower unnecessary contention
-```
-
-`ConcurrentHashMap` should generally be preferred when the application requires a highly concurrent map.
-
----
-
-# 7. BlockingQueue
-
-A `BlockingQueue` is a queue designed for producer-consumer scenarios.
-
-Important implementations include:
-
-```text
-BlockingQueue
-│
-├── ArrayBlockingQueue
-├── LinkedBlockingQueue
-├── PriorityBlockingQueue
-├── DelayQueue
-└── SynchronousQueue
-```
-
-Example:
-
-```java
-BlockingQueue<String> queue =
-        new LinkedBlockingQueue<>();
-```
-
-Producer:
-
-```java
-queue.put("Task-1");
-```
-
-Consumer:
-
-```java
-String task = queue.take();
-```
-
-The important behavior is:
-
-```text
-Producer
-   │
-   ↓
-put()
-   │
-   ↓
-BlockingQueue
-   │
-   ↓
-take()
-   │
-   ↓
-Consumer
-```
-
-If the queue is empty:
-
-```java
-take()
-```
-
-can block until an element becomes available.
-
-If the queue is full:
-
-```java
-put()
-```
-
-can block until capacity becomes available.
-
-This makes `BlockingQueue` extremely useful for implementing producer-consumer systems.
-
----
-
-# 8. ArrayBlockingQueue
-
-```java
-BlockingQueue<Task> queue =
-        new ArrayBlockingQueue<>(100);
-```
-
-Characteristics:
-
-* Array-backed
-* Bounded
-* Fixed capacity
-* FIFO ordering
-* Useful for explicit backpressure
-* Supports blocking operations
-
-Example:
-
-```java
-queue.put(task);
-Task task = queue.take();
-```
-
-Because capacity is fixed, it can prevent unlimited task accumulation.
-
----
-
-# 9. LinkedBlockingQueue
-
-```java
-BlockingQueue<Task> queue =
-        new LinkedBlockingQueue<>();
-```
-
-Characteristics:
-
-* Linked-node based
-* Optionally bounded
-* FIFO
-* Blocking
-* Commonly used with executor-based systems
-
-A capacity can be explicitly specified:
-
-```java
-new LinkedBlockingQueue<>(1000);
-```
-
-Without an explicit capacity, the maximum capacity is very large.
-
-Therefore:
-
-> An unbounded queue does not provide meaningful backpressure against task producers.
-
----
-
-# 10. PriorityBlockingQueue
-
-```java
-BlockingQueue<Task> queue =
-        new PriorityBlockingQueue<>();
-```
-
-Unlike FIFO queues, elements are ordered according to their priority.
-
-Example:
-
-```text
-Priority 1 → Critical
-Priority 2 → High
-Priority 3 → Normal
-```
-
-A consumer receives the highest-priority available element first.
-
-Important:
-
-> `PriorityBlockingQueue` is not FIFO for elements with different priorities.
-
----
-
-# 11. DelayQueue
-
-`DelayQueue` contains elements that become available only after their delay expires.
-
-Typical use cases:
-
-* Scheduled tasks
-* Expiring objects
-* Retry queues
-* Delayed notifications
-* TTL-like processing
-
-Conceptually:
-
-```text
-Task
-  │
-  ├── delay = 5 seconds
-  │
-  ↓
-DelayQueue
-  │
-  │ wait
-  ↓
-available after 5 seconds
-```
-
-Elements must implement `Delayed`.
-
----
-
-# 12. SynchronousQueue
-
-`SynchronousQueue` has effectively **zero capacity**.
-
-```java
-BlockingQueue<Task> queue =
-        new SynchronousQueue<>();
-```
-
-A producer cannot place an element into the queue unless a consumer is ready to receive it.
-
-Conceptually:
-
-```text
-Producer
-    │
-    │ handoff
-    ↓
-Consumer
-```
-
-There is no intermediate storage.
-
-This makes it useful for direct handoff scenarios and is important for understanding some executor configurations.
-
----
-
-# 13. ConcurrentLinkedQueue
-
-```java
-Queue<Task> queue =
-        new ConcurrentLinkedQueue<>();
-```
-
-It is:
-
-* Thread-safe
-* Non-blocking
-* Lock-free in its core algorithmic approach
-* Unbounded
-* Suitable for high-concurrency queue access
-
-Example:
-
-```java
-queue.offer(task);
-
-Task task = queue.poll();
-```
-
-Unlike `BlockingQueue`, operations do not wait for elements or capacity.
-
-If no element exists:
-
-```java
-queue.poll();
-```
-
-returns:
-
-```java
-null
+ScheduledThreadPoolExecutor
 ```
 
 ---
 
-# 14. CopyOnWriteArrayList
+## 2.2 Why does it exist?
+
+Before `ScheduledExecutorService`, developers commonly used:
 
 ```java
-List<String> list =
-        new CopyOnWriteArrayList<>();
-```
-
-The basic idea is:
-
-> Reads operate on an immutable snapshot while writes create a new underlying array.
-
-Conceptually:
-
-```text
-Original Array
-[A, B, C]
-     │
-     │ write
-     ↓
-New Array
-[A, B, C, D]
-```
-
-This makes it particularly useful when:
-
-```text
-Reads >>> Writes
-```
-
-Typical use cases:
-
-* Listener lists
-* Configuration snapshots
-* Event subscriber lists
-* Read-heavy data
-
-It is generally a poor choice when writes are frequent because every modification may require copying the underlying array.
-
----
-
-# 15. CopyOnWriteArraySet
-
-`CopyOnWriteArraySet` is based on copy-on-write semantics while maintaining set semantics.
-
-```java
-Set<String> set =
-        new CopyOnWriteArraySet<>();
-```
-
-Useful when:
-
-```text
-Many readers
-Few writers
-```
-
-and the collection is relatively small.
-
----
-
-# 16. ConcurrentSkipListMap
-
-```java
-ConcurrentSkipListMap<Integer, String> map =
-        new ConcurrentSkipListMap<>();
-```
-
-It provides:
-
-* Thread-safe access
-* Sorted keys
-* Concurrent operations
-* Expected logarithmic-time operations
-
-Unlike `ConcurrentHashMap`, it maintains ordering.
-
-Conceptually:
-
-```text
-ConcurrentHashMap
-    ↓
-Fast concurrent map
-    ↓
-No ordering guarantee
-
-ConcurrentSkipListMap
-    ↓
-Concurrent sorted map
-    ↓
-Sorted keys
-```
-
----
-
-# 17. ConcurrentSkipListSet
-
-`ConcurrentSkipListSet` provides a concurrent sorted set.
-
-```java
-Set<Integer> set =
-        new ConcurrentSkipListSet<>();
-```
-
-Example:
-
-```java
-set.add(50);
-set.add(10);
-set.add(30);
-```
-
-Iteration follows sorted order:
-
-```text
-10
-30
-50
-```
-
----
-
-# 18. Atomicity of Collection Operations
-
-One of the most important concepts is:
-
-> Thread-safe collection does not automatically make a sequence of operations atomic.
-
-For example:
-
-```java
-if (!map.containsKey(key)) {
-    map.put(key, value);
-}
-```
-
-Even with `ConcurrentHashMap`, this sequence is problematic.
-
-Two threads can execute:
-
-```text
-Thread 1:
-containsKey() → false
-
-Thread 2:
-containsKey() → false
-
-Thread 1:
-put()
-
-Thread 2:
-put()
-```
-
-Use an atomic compound operation instead:
-
-```java
-map.putIfAbsent(key, value);
+Thread.sleep()
 ```
 
 or:
 
 ```java
-map.computeIfAbsent(key, k -> createValue());
+java.util.Timer
 ```
 
-This distinction is extremely important for interviews.
-
----
-
-# 19. Weakly Consistent Iterators
-
-Many concurrent collections provide iterators that are **weakly consistent**.
+These approaches have limitations.
 
 For example:
 
 ```java
-ConcurrentHashMap<String, Integer> map =
-        new ConcurrentHashMap<>();
-```
+while (true) {
+    doSomething();
 
-One thread may iterate:
-
-```java
-for (String key : map.keySet()) {
-    // ...
+    Thread.sleep(5000);
 }
 ```
 
-while another thread modifies the map.
+This manually manages timing and consumes a thread while sleeping.
 
-The iterator does not generally behave like an ordinary collection iterator that immediately throws `ConcurrentModificationException`.
+`ScheduledExecutorService` separates:
 
-Instead, concurrent collections are designed to allow iteration while updates occur, with semantics specific to the collection.
+```text
+Task
+ +
+Scheduling
+ +
+Thread Management
+```
+
+and lets the executor manage worker threads.
+
+---
+
+# 3. Creating a ScheduledExecutorService
+
+The recommended way is usually through `Executors`:
+
+```java
+ScheduledExecutorService scheduler =
+        Executors.newScheduledThreadPool(2);
+```
+
+Example:
+
+```java
+ScheduledExecutorService scheduler =
+        Executors.newScheduledThreadPool(2);
+
+scheduler.schedule(
+        () -> System.out.println("Executed"),
+        5,
+        TimeUnit.SECONDS
+);
+```
+
+The task executes approximately 5 seconds after scheduling.
+
+---
+
+# 4. Scheduling a One-Time Task
+
+Use:
+
+```java
+schedule()
+```
+
+Method:
+
+```java
+ScheduledFuture<?> schedule(
+        Runnable command,
+        long delay,
+        TimeUnit unit
+);
+```
+
+Example:
+
+```java
+ScheduledExecutorService scheduler =
+        Executors.newScheduledThreadPool(1);
+
+scheduler.schedule(
+        () -> System.out.println("Hello"),
+        5,
+        TimeUnit.SECONDS
+);
+```
+
+Execution:
+
+```text
+scheduler.schedule()
+        │
+        │ wait 5 seconds
+        ↓
+execute task
+```
+
+---
+
+# 5. Scheduling a Callable
+
+`ScheduledExecutorService` can also schedule a `Callable`.
+
+```java
+ScheduledFuture<String> future =
+        scheduler.schedule(
+                () -> "Hello",
+                5,
+                TimeUnit.SECONDS
+        );
+
+String result = future.get();
+```
+
+This allows delayed execution with a return value.
+
+---
+
+# 6. scheduleAtFixedRate()
+
+`ScheduledExecutorService` provides:
+
+```java
+scheduleAtFixedRate()
+```
+
+Example:
+
+```java
+scheduler.scheduleAtFixedRate(
+        () -> System.out.println("Running"),
+        0,
+        5,
+        TimeUnit.SECONDS
+);
+```
+
+The task attempts to execute every 5 seconds.
+
+Conceptually:
+
+```text
+0s       5s       10s       15s
+│         │         │         │
+Task      Task      Task      Task
+```
+
+The period is measured from the **scheduled start time** of one execution to the scheduled start time of the next.
+
+---
+
+# 7. scheduleWithFixedDelay()
+
+Another option is:
+
+```java
+scheduleWithFixedDelay()
+```
+
+Example:
+
+```java
+scheduler.scheduleWithFixedDelay(
+        () -> {
+            System.out.println("Running");
+        },
+        0,
+        5,
+        TimeUnit.SECONDS
+);
+```
+
+Here, the next execution waits for the previous execution to finish and then waits for the configured delay.
+
+Example:
+
+```text
+Task starts
+    │
+    ├──── Task execution: 3s ────┤
+                                  │
+                                  ├── Delay: 5s ──┤
+                                                   │
+                                                Next task
+```
+
+Therefore:
+
+```text
+Fixed Rate
+    → based on scheduled execution times
+
+Fixed Delay
+    → based on completion of previous execution
+```
+
+---
+
+# 8. Fixed Rate vs Fixed Delay
+
+This is a common interview question.
+
+| Feature           | Fixed Rate               | Fixed Delay                                  |
+| ----------------- | ------------------------ | -------------------------------------------- |
+| API               | `scheduleAtFixedRate()`  | `scheduleWithFixedDelay()`                   |
+| Reference point   | Previous scheduled start | Previous completion                          |
+| Long-running task | Can affect schedule      | Naturally waits                              |
+| Good for          | Regular periodic tasks   | Tasks where spacing after completion matters |
+
+Example:
+
+```java
+scheduleAtFixedRate(task, 0, 10, TimeUnit.SECONDS);
+```
+
+Conceptually:
+
+```text
+0s   10s   20s   30s
+│     │     │     │
+T     T     T     T
+```
+
+Whereas:
+
+```java
+scheduleWithFixedDelay(task, 0, 10, TimeUnit.SECONDS);
+```
+
+may behave like:
+
+```text
+Task: 0s → 4s
+             │
+          10s delay
+             │
+             ↓
+Task: 14s → 18s
+             │
+          10s delay
+             │
+             ↓
+Task: 28s → ...
+```
+
+---
+
+# 9. What Happens When a Periodic Task Takes Too Long?
+
+Suppose:
+
+```java
+scheduler.scheduleAtFixedRate(
+        task,
+        0,
+        5,
+        TimeUnit.SECONDS
+);
+```
+
+but:
+
+```text
+Task execution = 8 seconds
+Period = 5 seconds
+```
+
+The executor does not create overlapping executions of the same periodic task.
+
+The next execution occurs after the previous execution completes, subject to the scheduling semantics.
+
+Therefore, periodic scheduling does **not** automatically mean:
+
+```text
+Task A
+Task A
+Task A
+```
+
+running simultaneously.
+
+If you require multiple concurrent executions of work, you generally need a different design.
+
+---
+
+# 10. Exceptions in Periodic Tasks
+
+One important behavior:
+
+If a periodic task throws an exception, subsequent executions of that periodic task are suppressed.
+
+Example:
+
+```java
+scheduler.scheduleAtFixedRate(
+        () -> {
+            throw new RuntimeException("Failure");
+        },
+        0,
+        5,
+        TimeUnit.SECONDS
+);
+```
+
+The task will not continue executing periodically after the uncaught exception.
+
+Therefore, production periodic tasks should generally handle expected exceptions.
+
+Example:
+
+```java
+scheduler.scheduleAtFixedRate(
+        () -> {
+            try {
+                performTask();
+            } catch (Exception e) {
+                log.error("Scheduled task failed", e);
+            }
+        },
+        0,
+        5,
+        TimeUnit.SECONDS
+);
+```
+
+---
+
+# 11. ScheduledFuture
+
+Scheduling methods return a `ScheduledFuture`.
+
+Example:
+
+```java
+ScheduledFuture<?> future =
+        scheduler.schedule(
+                () -> System.out.println("Hello"),
+                10,
+                TimeUnit.SECONDS
+        );
+```
+
+`ScheduledFuture` allows us to:
+
+* Check completion
+* Cancel the task
+* Retrieve the result for `Callable`
+* Inspect cancellation status
+
+Example:
+
+```java
+future.cancel(false);
+```
+
+---
+
+# 12. Cancelling Scheduled Tasks
+
+A scheduled task can be cancelled:
+
+```java
+future.cancel(false);
+```
+
+or:
+
+```java
+future.cancel(true);
+```
+
+The parameter controls whether interruption should be attempted.
+
+```text
+cancel(false)
+    ↓
+Do not interrupt running task
+
+cancel(true)
+    ↓
+Attempt to interrupt running task
+```
 
 Important:
 
-> Weakly consistent does not mean the iterator represents a perfectly frozen snapshot.
+> `cancel(true)` does not forcibly kill a thread.
+
+It only requests interruption.
+
+The task must cooperate with interruption.
 
 ---
 
-# 20. Fail-Fast vs Weakly Consistent
+# 13. Shutting Down Scheduled Executors
 
-Traditional collections often have fail-fast iterators.
+Always shut down an executor when it is no longer required.
+
+```java
+scheduler.shutdown();
+```
+
+For immediate shutdown:
+
+```java
+scheduler.shutdownNow();
+```
+
+Graceful shutdown:
+
+```text
+shutdown()
+    ↓
+Stop accepting new tasks
+    ↓
+Existing tasks continue
+    ↓
+Executor terminates
+```
+
+Immediate shutdown:
+
+```text
+shutdownNow()
+    ↓
+Attempt to interrupt running tasks
+    ↓
+Return tasks that never started
+```
+
+---
+
+# 14. ScheduledExecutorService vs Timer
+
+`Timer` is an older scheduling mechanism.
+
+Modern applications generally prefer:
+
+```java
+ScheduledExecutorService
+```
+
+because it integrates with the Executor framework and provides better concurrency capabilities.
+
+| Feature              | Timer               | ScheduledExecutorService |
+| -------------------- | ------------------- | ------------------------ |
+| Thread model         | Single timer thread | Thread pool              |
+| Executor integration | No                  | Yes                      |
+| Concurrent tasks     | Limited             | Yes                      |
+| Exception isolation  | Poorer              | Better                   |
+| Modern Java choice   | Usually no          | Yes                      |
+
+---
+
+# 15. What is CompletionService?
+
+`CompletionService` solves a different problem.
+
+Suppose we submit:
+
+```text
+Task A → 10 seconds
+Task B → 2 seconds
+Task C → 5 seconds
+```
+
+If we retrieve results in submission order:
+
+```text
+A → wait 10 sec
+B → already finished
+C → already finished
+```
+
+We unnecessarily wait for A before processing B and C.
+
+`CompletionService` allows us to consume tasks in **completion order**.
+
+```text
+Task A → 10 sec
+Task B → 2 sec
+Task C → 5 sec
+
+Completion order:
+
+B
+C
+A
+```
+
+---
+
+# 16. Creating CompletionService
+
+The standard implementation is:
+
+```java
+ExecutorCompletionService
+```
 
 Example:
 
 ```java
-List<Integer> list =
-        new ArrayList<>();
-```
+ExecutorService executor =
+        Executors.newFixedThreadPool(3);
 
-Concurrent structural modification during iteration can result in:
-
-```text
-ConcurrentModificationException
-```
-
-Concurrent collections typically use different iteration semantics.
-
-```text
-Traditional Collection
-        ↓
-Fail-fast iterator
-        ↓
-Concurrent modification
-        ↓
-Possible ConcurrentModificationException
-
-
-Concurrent Collection
-        ↓
-Weakly consistent / snapshot-style semantics
-        ↓
-Concurrent modification allowed
-```
-
-The exact semantics depend on the collection.
-
----
-
-# 21. Concurrent Collection Selection Guide
-
-A useful decision tree:
-
-```text
-Need a concurrent Map?
-        │
-        ├── No ordering required
-        │       ↓
-        │   ConcurrentHashMap
-        │
-        └── Sorted keys required
-                ↓
-        ConcurrentSkipListMap
-```
-
-For queues:
-
-```text
-Need blocking behavior?
-        │
-        ├── Yes
-        │    ↓
-        │ BlockingQueue
-        │
-        └── No
-             ↓
-        ConcurrentLinkedQueue
-```
-
-For read-heavy lists:
-
-```text
-Reads >> Writes?
-        │
-        ├── Yes
-        │    ↓
-        │ CopyOnWriteArrayList
-        │
-        └── No
-             ↓
-        Consider other designs
+CompletionService<String> completionService =
+        new ExecutorCompletionService<>(executor);
 ```
 
 ---
 
-# 22. Important Comparison
-
-| Collection              | Thread-Safe | Blocking | Ordering      | Typical Use                      |
-| ----------------------- | ----------- | -------- | ------------- | -------------------------------- |
-| `ConcurrentHashMap`     | Yes         | No       | No            | Concurrent key-value access      |
-| `ConcurrentSkipListMap` | Yes         | No       | Sorted        | Concurrent sorted map            |
-| `ConcurrentLinkedQueue` | Yes         | No       | FIFO          | Non-blocking queue               |
-| `ArrayBlockingQueue`    | Yes         | Yes      | FIFO          | Bounded producer-consumer        |
-| `LinkedBlockingQueue`   | Yes         | Yes      | FIFO          | Producer-consumer                |
-| `PriorityBlockingQueue` | Yes         | Yes      | Priority      | Priority-based processing        |
-| `DelayQueue`            | Yes         | Yes      | Delay         | Delayed tasks                    |
-| `SynchronousQueue`      | Yes         | Yes      | Handoff       | Direct producer-consumer handoff |
-| `CopyOnWriteArrayList`  | Yes         | No       | List order    | Read-heavy lists                 |
-| `CopyOnWriteArraySet`   | Yes         | No       | Set semantics | Read-heavy sets                  |
-| `ConcurrentSkipListSet` | Yes         | No       | Sorted        | Concurrent sorted set            |
-
----
-
-# 23. Concurrent Collections and the Java Memory Model
-
-Concurrent collections are not just about locking.
-
-Their implementations rely on Java Memory Model guarantees involving concepts such as:
-
-```text
-Atomicity
-Visibility
-Ordering
-CAS
-Volatile reads/writes
-Synchronization
-Happens-before
-```
-
-For example, when one thread publishes an object through an appropriate concurrent data structure and another thread retrieves it, the collection's concurrency mechanisms establish the necessary visibility guarantees.
-
-Therefore, concurrent collections should be understood together with:
-
-```text
-04-Atomic-and-Lock-Free-Concurrency/
-        ↓
-11-Java-Memory-Model/
-```
-
----
-
-# 24. Concurrent Collections vs External Locking
-
-Avoid unnecessarily doing:
+# 17. Submitting Tasks to CompletionService
 
 ```java
-synchronized (map) {
-    map.put(key, value);
-}
+completionService.submit(
+        () -> "Task A"
+);
+
+completionService.submit(
+        () -> "Task B"
+);
+
+completionService.submit(
+        () -> "Task C"
+);
 ```
 
-when the map itself is designed for concurrent access:
+Each submission returns a `Future`.
 
 ```java
-ConcurrentHashMap<K, V> map =
-        new ConcurrentHashMap<>();
+Future<String> future =
+        completionService.submit(() -> "Result");
 ```
 
-However, external synchronization may still be required when **multiple operations must form one atomic transaction**.
+---
+
+# 18. Taking Completed Results
+
+The key method is:
+
+```java
+take()
+```
 
 Example:
 
 ```java
-synchronized (lock) {
-    // multiple operations that must happen together
-}
+Future<String> future =
+        completionService.take();
+
+String result = future.get();
 ```
 
-The important question is not:
+`take()` waits until a task has completed.
 
-> "Is the collection thread-safe?"
+The important point is:
 
-The better question is:
-
-> "Is the entire operation I am performing atomic?"
+> `take()` returns the next completed task, not necessarily the next submitted task.
 
 ---
 
-# 25. Common Mistakes
+# 19. take() vs poll()
 
-## Mistake 1: Assuming `HashMap` is thread-safe
+`CompletionService` provides:
 
 ```java
-HashMap<K, V>
+take()
+poll()
+poll(timeout, unit)
 ```
 
-is not designed for concurrent modification.
+### `take()`
+
+Blocks until a completed task is available.
+
+```java
+Future<Result> future =
+        completionService.take();
+```
+
+### `poll()`
+
+Returns immediately.
+
+```java
+Future<Result> future =
+        completionService.poll();
+```
+
+If no task has completed:
+
+```java
+future == null
+```
+
+### Timed poll
+
+```java
+Future<Result> future =
+        completionService.poll(
+                5,
+                TimeUnit.SECONDS
+        );
+```
+
+This waits up to 5 seconds.
 
 ---
 
-## Mistake 2: Assuming `ConcurrentHashMap` makes everything atomic
+# 20. CompletionService Execution Model
 
-This is unsafe:
+Internally, the model is conceptually:
+
+```text
+                    Executor
+                       │
+       ┌───────────────┼───────────────┐
+       ↓               ↓               ↓
+    Task A           Task B           Task C
+       │               │               │
+       │             Done              │
+       │               │               │
+       │               ↓               │
+       │        Completion Queue       │
+       │               │               │
+       │               ↓               │
+       └──────────── take() ───────────┘
+                       │
+                       ↓
+                 Completed Future
+```
+
+`ExecutorCompletionService` wraps submitted tasks so that when they complete, their corresponding `Future` is placed into a completion queue.
+
+---
+
+# 21. Why CompletionService is Useful
+
+Consider:
+
+```text
+100 independent tasks
+```
+
+with different execution times.
+
+Without `CompletionService`:
+
+```text
+Submit all
+     ↓
+Wait for Future 1
+     ↓
+Wait for Future 2
+     ↓
+Wait for Future 3
+...
+```
+
+With `CompletionService`:
+
+```text
+Submit all
+     ↓
+Take completed result
+     ↓
+Process immediately
+     ↓
+Take next completed result
+     ↓
+Process immediately
+```
+
+This improves responsiveness when results are independently useful.
+
+---
+
+# 22. Example: CompletionService
 
 ```java
-if (!map.containsKey(key)) {
-    map.put(key, value);
+ExecutorService executor =
+        Executors.newFixedThreadPool(3);
+
+CompletionService<String> completionService =
+        new ExecutorCompletionService<>(executor);
+
+for (int i = 1; i <= 5; i++) {
+
+    int taskId = i;
+
+    completionService.submit(() -> {
+        Thread.sleep(taskId * 1000L);
+        return "Task " + taskId + " completed";
+    });
+}
+
+for (int i = 0; i < 5; i++) {
+
+    Future<String> future =
+            completionService.take();
+
+    System.out.println(future.get());
+}
+
+executor.shutdown();
+```
+
+The results are consumed according to completion order.
+
+---
+
+# 23. CompletionService vs Future List
+
+Without `CompletionService`:
+
+```java
+List<Future<String>> futures = new ArrayList<>();
+
+for (...) {
+    futures.add(executor.submit(task));
+}
+
+for (Future<String> future : futures) {
+    System.out.println(future.get());
 }
 ```
+
+Potential problem:
+
+```text
+Future 1 → slow
+Future 2 → fast
+Future 3 → fast
+```
+
+The application waits for Future 1 before processing 2 and 3.
+
+With `CompletionService`:
+
+```java
+for (...) {
+    completionService.submit(task);
+}
+
+for (...) {
+    Future<String> future =
+            completionService.take();
+
+    System.out.println(future.get());
+}
+```
+
+Results are processed as they become available.
+
+---
+
+# 24. CompletionService vs CompletableFuture
+
+These APIs solve related but different problems.
+
+| Feature                               | CompletionService | CompletableFuture          |
+| ------------------------------------- | ----------------- | -------------------------- |
+| Main abstraction                      | `Future`          | `CompletableFuture`        |
+| Consume completed tasks               | Excellent         | Possible                   |
+| Async composition                     | Limited           | Excellent                  |
+| Chaining                              | No                | Yes                        |
+| Combining operations                  | Limited           | Excellent                  |
+| Callback style                        | Limited           | Excellent                  |
+| Simple task fan-out                   | Excellent         | Excellent                  |
+| Result processing by completion order | Excellent         | Requires additional design |
+
+Use `CompletionService` when the primary requirement is:
+
+> "Submit many independent tasks and process their results as they finish."
+
+Use `CompletableFuture` when the requirement involves:
+
+> "Compose, combine, transform, recover, and coordinate asynchronous operations."
+
+---
+
+# 25. ScheduledExecutorService vs CompletionService
+
+These APIs should not be confused.
+
+```text
+ScheduledExecutorService
+        ↓
+"When should this task execute?"
+
+CompletionService
+        ↓
+"Which submitted task has completed?"
+```
+
+| Concern             | ScheduledExecutorService | CompletionService         |
+| ------------------- | ------------------------ | ------------------------- |
+| Scheduling          | Yes                      | No                        |
+| Delayed execution   | Yes                      | No                        |
+| Periodic execution  | Yes                      | No                        |
+| Completion ordering | No                       | Yes                       |
+| Result collection   | Via Future               | Via completion queue      |
+| Main use case       | Scheduling               | Consuming completed tasks |
+
+---
+
+# 26. Combining ScheduledExecutorService and CompletionService
+
+They can be combined in real systems.
+
+Example architecture:
+
+```text
+ScheduledExecutorService
+          │
+          │ periodically trigger
+          ↓
+     Task Producer
+          │
+          ↓
+ CompletionService
+          │
+     ┌────┼────┐
+     ↓    ↓    ↓
+   Task  Task  Task
+     │    │    │
+     └────┼────┘
+          ↓
+   Completion Queue
+          │
+          ↓
+    Result Processor
+```
+
+For example:
+
+```text
+Every 1 minute
+      ↓
+Fetch pending jobs
+      ↓
+Submit jobs to worker pool
+      ↓
+Process results as workers finish
+```
+
+---
+
+# 27. Production Example
+
+Imagine a payment system that needs to query multiple external services:
+
+```text
+Payment Request
+       │
+       ├── Bank API
+       ├── Fraud Service
+       ├── Rewards Service
+       └── Customer Service
+```
+
+Each operation may have different latency.
+
+```text
+Bank API        → 800ms
+Fraud Service   → 200ms
+Rewards Service → 500ms
+Customer API    → 300ms
+```
+
+With a completion-oriented design:
+
+```text
+Fraud Service
+     ↓
+completed first
+     ↓
+process result immediately
+
+Customer Service
+     ↓
+completed
+     ↓
+process result
+
+Rewards
+     ↓
+completed
+```
+
+You don't necessarily need to wait for tasks in submission order.
+
+---
+
+# 28. Important Thread-Safety Considerations
+
+`ScheduledExecutorService` and `CompletionService` are designed for concurrent use, but the tasks themselves still need to be thread-safe.
+
+For example:
+
+```java
+int counter = 0;
+
+executor.submit(() -> counter++);
+```
+
+Multiple tasks accessing shared mutable state can still cause race conditions.
+
+Using an executor does **not** automatically make your application thread-safe.
+
+```text
+Executor
+    ≠
+Thread Safety
+```
+
+Thread safety must still be designed explicitly.
+
+---
+
+# 29. Common Mistakes
+
+## Mistake 1: Creating a new scheduler for every task
+
+Bad:
+
+```java
+Executors.newScheduledThreadPool(1)
+```
+
+for every scheduled task.
+
+Prefer sharing an appropriately sized scheduler.
+
+---
+
+## Mistake 2: Forgetting shutdown
+
+Bad:
+
+```java
+ScheduledExecutorService scheduler =
+        Executors.newScheduledThreadPool(2);
+
+// use scheduler
+```
+
+without eventually shutting it down.
 
 Prefer:
 
 ```java
-map.putIfAbsent(key, value);
+scheduler.shutdown();
 ```
 
 ---
 
-## Mistake 3: Using `CopyOnWriteArrayList` for write-heavy workloads
+## Mistake 3: Assuming fixed-rate tasks overlap
 
-Every mutation can require copying the backing array.
+Developers sometimes assume:
+
+```java
+scheduleAtFixedRate()
+```
+
+automatically creates a new thread for every invocation.
+
+It does not.
+
+Scheduling and concurrency are different concerns.
 
 ---
 
-## Mistake 4: Assuming all concurrent queues block
+## Mistake 4: Ignoring exceptions
 
-They do not.
+A periodic task that throws an exception can stop subsequent executions.
 
-```text
-ConcurrentLinkedQueue
-    ↓
-Non-blocking
+Always consider exception handling around recurring production work.
 
-BlockingQueue
-    ↓
-Blocking operations available
+---
+
+## Mistake 5: Calling `get()` on Futures in submission order
+
+This defeats much of the benefit of `CompletionService`.
+
+Bad:
+
+```java
+for (Future<?> future : futures) {
+    future.get();
+}
+```
+
+when results should be consumed as they complete.
+
+Prefer:
+
+```java
+for (...) {
+    Future<?> future =
+            completionService.take();
+
+    future.get();
+}
 ```
 
 ---
 
-## Mistake 5: Using an unbounded queue without understanding backpressure
+## Mistake 6: Using ScheduledExecutorService as a distributed scheduler
 
-An unbounded queue can allow work to accumulate indefinitely.
+`ScheduledExecutorService` is local to the JVM.
 
-This can result in:
+If your application has:
 
 ```text
+10 application instances
+```
+
+and each instance schedules:
+
+```text
+Daily payment reconciliation
+```
+
+you may accidentally execute the task 10 times.
+
+For distributed scheduling, additional coordination is required.
+
+Examples include:
+
+* Distributed locks
+* Leader election
+* Database-based scheduling
+* Message queues
+* External schedulers
+
+---
+
+# 30. Performance Considerations
+
+## ScheduledExecutorService
+
+Important factors:
+
+```text
+Number of scheduler threads
+        ↓
+Task execution time
+        ↓
 Queue growth
-    ↓
-Memory pressure
-    ↓
-High latency
-    ↓
-OutOfMemoryError
+        ↓
+Task latency
 ```
 
----
-
-## Mistake 6: Synchronizing a concurrent collection unnecessarily
-
-Adding a global lock around a highly concurrent data structure can eliminate much of its concurrency advantage.
+If scheduled tasks perform blocking I/O for long periods, a small scheduler pool can become saturated.
 
 ---
 
-# 26. Interview Perspective
+## CompletionService
 
-You should be able to answer the following after completing this section.
-
-### Basic
-
-1. What are concurrent collections?
-2. Why is `HashMap` not thread-safe?
-3. What is `ConcurrentHashMap`?
-4. What is `BlockingQueue`?
-5. What is `CopyOnWriteArrayList`?
-
-### Intermediate
-
-1. `ConcurrentHashMap` vs `synchronizedMap`
-2. `ArrayBlockingQueue` vs `LinkedBlockingQueue`
-3. `ConcurrentLinkedQueue` vs `BlockingQueue`
-4. Why use `CopyOnWriteArrayList`?
-5. What is weakly consistent iteration?
-6. What is `putIfAbsent()`?
-7. Why is `containsKey()` + `put()` unsafe?
-
-### Advanced
-
-1. How does `ConcurrentHashMap` work internally?
-2. How does CAS contribute to concurrent collections?
-3. Why doesn't `ConcurrentHashMap` allow `null` keys/values?
-4. How does `computeIfAbsent()` provide atomicity?
-5. How does `SynchronousQueue` work?
-6. When would you choose `ConcurrentSkipListMap`?
-7. How does `CopyOnWriteArrayList` trade write performance for read performance?
-8. How do concurrent collections interact with the Java Memory Model?
-9. What guarantees do weakly consistent iterators provide?
-10. How would you choose a concurrent collection for a production system?
-
----
-
-# 27. Real-World Selection Examples
-
-### Example 1 — User/session lookup
-
-```java
-ConcurrentHashMap<String, Session> sessions;
-```
-
-Reason:
+Important factors:
 
 ```text
-High concurrent reads
+Worker pool size
+        ↓
+Task execution time
+        ↓
+Completion queue
+        ↓
+Result processing speed
+```
+
+If result processing is slower than task completion, the completion queue can accumulate completed tasks.
+
+---
+
+# 31. ScheduledThreadPoolExecutor
+
+`ScheduledThreadPoolExecutor` is the primary implementation of `ScheduledExecutorService`.
+
+```java
+ScheduledThreadPoolExecutor executor =
+        new ScheduledThreadPoolExecutor(4);
+```
+
+It combines:
+
+```text
+Thread Pool
 +
-Concurrent updates
-+
-Key-value lookup
+Scheduling
+```
+
+with delayed and periodic task support.
+
+---
+
+# 32. Important ScheduledThreadPoolExecutor Detail
+
+`ScheduledThreadPoolExecutor` uses a delay-based work queue.
+
+Tasks become eligible for execution when their delay expires.
+
+Conceptually:
+
+```text
+Delayed Task
+     ↓
+Delay Queue
+     ↓
+Delay expires
+     ↓
+Worker becomes eligible
+     ↓
+Task executes
+```
+
+This is different from a normal FIFO queue.
+
+---
+
+# 33. Periodic Task Semantics
+
+There is an important distinction:
+
+### Fixed rate
+
+```text
+scheduleAtFixedRate()
+```
+
+Attempts to maintain a regular schedule.
+
+### Fixed delay
+
+```text
+scheduleWithFixedDelay()
+```
+
+maintains a delay after each completed execution.
+
+Think:
+
+```text
+Fixed Rate:
+
+|---T---|---T---|---T---|
+    10s     10s     10s
+
+
+Fixed Delay:
+
+|---T---|----10s----|---T---|----10s----|
 ```
 
 ---
 
-### Example 2 — Background task queue
+# 34. Interview Perspective
 
-```java
-BlockingQueue<Task> queue =
-        new LinkedBlockingQueue<>(1000);
-```
+## Basic
 
-Reason:
+### Q1. What is ScheduledExecutorService?
 
-```text
-Producer
-    ↓
-Queue
-    ↓
-Consumer
-```
+It is an ExecutorService that supports delayed and periodic task execution.
 
-with natural blocking and backpressure.
+### Q2. What is CompletionService?
+
+It allows submitted asynchronous tasks to be consumed in the order in which they complete.
+
+### Q3. Difference between scheduleAtFixedRate and scheduleWithFixedDelay?
+
+`FixedRate` is based on scheduled execution times, while `FixedDelay` waits for the previous execution to complete before applying the next delay.
 
 ---
 
-### Example 3 — Event listeners
+## Intermediate
 
-```java
-CopyOnWriteArrayList<Listener> listeners;
-```
+### Q4. What happens if a scheduled periodic task throws an exception?
 
-Reason:
+Subsequent executions of that periodic task are suppressed unless the exception is handled.
+
+### Q5. Why use CompletionService instead of a list of Futures?
+
+Because `CompletionService` lets you consume completed results without waiting for earlier, slower tasks.
+
+### Q6. What is the difference between `take()` and `poll()`?
+
+`take()` blocks until a completed task is available. `poll()` returns immediately if none is available.
+
+---
+
+## Advanced
+
+### Q7. How does ExecutorCompletionService work internally?
+
+It wraps submitted tasks so that when they complete, their `Future` is placed into a completion queue. Consumers retrieve completed futures from that queue.
+
+### Q8. Can ScheduledExecutorService execute multiple tasks concurrently?
+
+Yes. Multiple worker threads can execute different scheduled tasks concurrently if the scheduler has sufficient pool capacity.
+
+### Q9. Does scheduleAtFixedRate guarantee exact execution timing?
+
+No. It attempts to maintain the specified schedule, but execution can be delayed because of thread availability, task execution time, JVM scheduling, OS scheduling, and resource contention.
+
+---
+
+## SDE2 / SDE3
+
+### Q10. How would you design a production job scheduler using ScheduledExecutorService?
+
+Consider:
 
 ```text
-Many reads
-Few modifications
+Task registration
+Task persistence
+Retries
+Timeouts
+Idempotency
+Failure handling
+Metrics
+Logging
+Graceful shutdown
+Multiple application instances
+Distributed locking
+Misfire handling
+Backpressure
+```
+
+### Q11. Why might ScheduledExecutorService be inappropriate for distributed scheduling?
+
+Because scheduling is local to each JVM. Multiple application instances can execute the same scheduled task independently.
+
+### Q12. How would you process 10,000 independent tasks and consume results as soon as possible?
+
+A common approach:
+
+```text
+Bounded Thread Pool
+        ↓
+CompletionService
+        ↓
+Submit tasks
+        ↓
+take()
+        ↓
+Process completed results
+```
+
+The exact pool size and queue capacity depend on whether the workload is CPU-bound or I/O-bound.
+
+---
+
+# 35. Common Interview Traps
+
+### Trap 1
+
+> "Fixed rate means a new thread runs every period."
+
+Incorrect.
+
+Scheduling frequency and thread creation are separate concepts.
+
+---
+
+### Trap 2
+
+> "CompletionService executes tasks concurrently."
+
+Not by itself.
+
+The underlying `Executor` determines how tasks are executed.
+
+```text
+CompletionService
+        +
+Executor
 ```
 
 ---
 
-### Example 4 — Non-blocking work queue
+### Trap 3
 
-```java
-ConcurrentLinkedQueue<Task> queue;
-```
+> "`cancel(true)` kills the task."
 
-Reason:
+Incorrect.
 
-```text
-Non-blocking offer/poll
-+
-High concurrent access
-```
+It requests interruption.
+
+The task must respond appropriately.
 
 ---
 
-# 28. Mental Model
+### Trap 4
 
-The most important mental model is:
+> "ScheduledExecutorService is a distributed scheduler."
+
+Incorrect.
+
+It schedules tasks within a JVM.
+
+---
+
+### Trap 5
+
+> "CompletionService guarantees result order."
+
+Incorrect.
+
+It provides **completion order**, not submission order.
+
+---
+
+# 36. Real-World Use Cases
+
+## ScheduledExecutorService
+
+Common use cases:
+
+* Periodic cache refresh
+* Retry scheduling
+* Background cleanup
+* Metrics collection
+* Health checks
+* Token refresh
+* Session cleanup
+* Polling
+* Delayed notifications
+* Periodic reconciliation
+
+---
+
+## CompletionService
+
+Common use cases:
+
+* Parallel API calls
+* Batch processing
+* Parallel database operations
+* Fan-out/fan-in workloads
+* Parallel file processing
+* Search across multiple sources
+* Parallel validation
+* Worker result aggregation
+
+---
+
+# 37. Key Design Principles
+
+Remember these distinctions:
 
 ```text
-                 Concurrent Collections
-                         │
-        ┌────────────────┼────────────────┐
-        │                │                │
-        ↓                ↓                ↓
-     Map              Queue             List/Set
-        │                │                │
-        ↓                ↓                ↓
-ConcurrentHashMap   BlockingQueue    CopyOnWrite
-        │                │
-        │                ├── ArrayBlockingQueue
-        │                ├── LinkedBlockingQueue
-        │                ├── PriorityBlockingQueue
-        │                ├── DelayQueue
-        │                └── SynchronousQueue
-        │
-        └── ConcurrentSkipListMap
+ScheduledExecutorService
+        ↓
+"When should work execute?"
+
+ExecutorService
+        ↓
+"How should work be executed?"
+
+CompletionService
+        ↓
+"Which completed result should I consume next?"
+
+CompletableFuture
+        ↓
+"How should asynchronous operations be composed?"
 ```
 
-And underneath all of them:
+These are complementary abstractions rather than replacements for one another.
+
+---
+
+# 38. Quick Comparison
+
+| API                        | Primary Responsibility         |
+| -------------------------- | ------------------------------ |
+| `Thread`                   | Direct thread management       |
+| `Executor`                 | Task execution abstraction     |
+| `ExecutorService`          | Task execution + lifecycle     |
+| `ScheduledExecutorService` | Delayed/periodic execution     |
+| `ThreadPoolExecutor`       | Configurable worker pool       |
+| `CompletionService`        | Consume completed task results |
+| `CompletableFuture`        | Async composition              |
+| `ForkJoinPool`             | Parallel recursive workloads   |
+
+---
+
+# 39. Mental Model
+
+The easiest way to remember the Executor ecosystem:
 
 ```text
-                Java Memory Model
+                    Executor
                        │
-             ┌─────────┼─────────┐
-             ↓         ↓         ↓
-          Atomicity Visibility Ordering
-             │         │         │
-             └─────────┼─────────┘
                        ↓
-                 Thread Safety
-                       ↓
-              Concurrent Collections
+                ExecutorService
+                       │
+             ┌─────────┴─────────┐
+             ↓                   ↓
+      ThreadPoolExecutor   ScheduledExecutor
+             │                   │
+             │                   ├── schedule()
+             │                   ├── fixed rate
+             │                   └── fixed delay
+             │
+             ↓
+       Worker Threads
+             │
+             ↓
+        Execute Tasks
+
+
+CompletionService
+       │
+       ↓
+   Executor
+       │
+       ↓
+  Submit Tasks
+       │
+       ↓
+ Completed Tasks
+       │
+       ↓
+ Completion Queue
+       │
+       ↓
+   take() / poll()
 ```
 
 ---
 
-# 29. Key Takeaways
+# 40. Key Takeaways
 
-* Concurrent collections are designed specifically for multi-threaded access.
-* Thread-safe does **not** mean every sequence of operations is atomic.
-* `ConcurrentHashMap` is the primary concurrent map for unordered key-value access.
-* `ConcurrentSkipListMap` provides concurrent sorted-map semantics.
-* `BlockingQueue` is fundamental for producer-consumer systems.
-* `ConcurrentLinkedQueue` provides non-blocking concurrent queue operations.
-* `CopyOnWriteArrayList` is optimized for read-heavy workloads.
-* `SynchronousQueue` provides direct producer-consumer handoff without storage.
-* Concurrent collections use techniques such as CAS, volatile operations, synchronization, and specialized algorithms.
-* Weakly consistent iteration allows concurrent modification without requiring a global lock.
-* Choosing the right concurrent collection depends on **access pattern, ordering requirements, blocking behavior, read/write ratio, contention, and backpressure requirements**.
-* Understanding concurrent collections requires understanding **atomicity, visibility, ordering, and the Java Memory Model**.
+* `ScheduledExecutorService` is used for delayed and periodic execution.
+* `schedule()` executes a task once after a delay.
+* `scheduleAtFixedRate()` schedules recurring execution based on a fixed rate.
+* `scheduleWithFixedDelay()` waits for task completion and then applies the delay.
+* `ScheduledFuture` represents a scheduled task and supports cancellation.
+* Exceptions in periodic tasks can suppress future executions.
+* `CompletionService` allows results to be consumed in completion order.
+* `ExecutorCompletionService` is the standard implementation.
+* `take()` blocks until a completed task is available.
+* `poll()` does not block.
+* `CompletionService` is particularly useful for fan-out/fan-in workloads.
+* `CompletionService` does not itself determine how tasks execute; the underlying executor does.
+* `ScheduledExecutorService` is JVM-local and is not inherently a distributed scheduler.
+* `CompletableFuture` is generally better when asynchronous operations need composition and chaining.
+* Always consider shutdown, cancellation, exceptions, backpressure, and resource limits in production systems.
 
 ---
 
-## Related Topics
+# 41. Further Topics to Study
+
+This topic connects directly to:
 
 ```text
-04-Atomic-and-Lock-Free-Concurrency/
-├── 01-volatile.md
-├── 02-Atomic-Variables.md
-└── 03-CAS-and-Lock-Free-Programming.md
-
-05-Thread-Communication/
-├── 01-Thread-Communication.md
-└── 04-Producer-Consumer.md
-
-07-Executor-Framework/
-├── 03-ThreadPoolExecutor.md
-└── 04-Thread-Pool-Internals.md
-
-11-Java-Memory-Model/
-├── 01-Java-Memory-Model.md
-└── 02-Happens-Before.md
+ThreadPoolExecutor
+        ↓
+Thread Pool Internals
+        ↓
+Thread Pool Sizing
+        ↓
+BlockingQueue
+        ↓
+CompletableFuture
+        ↓
+ForkJoinPool
+        ↓
+Virtual Threads
+        ↓
+Concurrency Design Patterns
+        ↓
+Distributed System Scheduling
 ```
+
+Recommended next files:
+
+```text
+07-Executor-Framework/
+├── 01-Executor-and-ExecutorService.md
+├── 02-Runnable-Callable-and-Future.md
+├── 03-ThreadPoolExecutor.md
+├── 04-Thread-Pool-Internals.md
+├── 05-Thread-Pool-Sizing-and-Configuration.md
+└── 06-ScheduledExecutor-and-CompletionService.md
+```
+
+> **Core interview distinction:**
+> `ScheduledExecutorService` answers **when work should run**, while `CompletionService` answers **which completed result should be processed next**.

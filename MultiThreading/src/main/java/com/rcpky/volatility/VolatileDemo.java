@@ -10,9 +10,9 @@ public class VolatileDemo {
             } catch (InterruptedException e) {
                 e.printStackTrace();
             }
-            data.writer();
+            data.writerAgain();
         });
-        Thread reader = new Thread(() -> data.reader());
+        Thread reader = new Thread(() -> data.readerAgain());
 
         reader.start();
         writer.start();
